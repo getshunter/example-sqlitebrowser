@@ -238,7 +238,7 @@ flows:
       properties:
         command: |
           EXTRA_LIBS=$(pkg-config --libs icu-i18n)
-          ${CMake} -G Ninja -S . -B appbuild -DCMAKE_CXX_STANDARD_LIBRARIES="${EXTRA_LIBS}" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
+          ${CMake} -G Ninja -S . -B appbuild -DCMAKE_CXX_STANDARD_LIBRARIES="$EXTRA_LIBS" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
   - id: spacer-before-linux-compile
     type: comment
     properties:
@@ -295,10 +295,10 @@ flows:
         export APPIMAGE_EXTRACT_AND_RUN=1
         QT_TRANSLATIONS=$(qmake -query QT_INSTALL_TRANSLATIONS)
         python3 tools/collect_qt_translations.py --qt-translations "$QT_TRANSLATIONS" --copy-to appdir/usr/translations
-        LD_LIBRARY_PATH="/usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:${LD_LIBRARY_PATH:-}" "./linuxdeploy-$(uname -m).AppImage" --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
-        for i in DB_Browser_for_SQLite*; do mv "$i" "${i//_/.}"; done
+        LD_LIBRARY_PATH="/usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$${LD_LIBRARY_PATH:-}" "./linuxdeploy-$(uname -m).AppImage" --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+        for i in DB_Browser_for_SQLite*; do mv "$i" "$${i//_/.}"; done
         if [ "${Bundle}" = "SQLCipher" ]; then
-          for FILE in DB.Browser.for.SQLite*.AppImage; do mv -v "$FILE" "${FILE/SQLite/SQLCipher}"; done
+          for FILE in DB.Browser.for.SQLite*.AppImage; do mv -v "$FILE" "$${FILE/SQLite/SQLCipher}"; done
         fi
       artifacts:
       - path: ${FlowbookDir}/DB.Browser.for.*.AppImage
@@ -374,7 +374,8 @@ flows:
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
-        Set-Location "${FlowbookDir}\tools\windows"
+        $repoRoot = (Get-Location).Path
+        Set-Location "$repoRoot\tools\windows"
         $SQLiteArchiveFileName = (python download_latest_sqlite.py).Trim()
         if (Test-Path C:\dev\SQLite) { Remove-Item -Recurse -Force C:\dev\SQLite }
         Expand-Archive -Path $SQLiteArchiveFileName -DestinationPath C:\dev\ -Force
@@ -397,8 +398,9 @@ flows:
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
-        Copy-Item "${FlowbookDir}\src\extensions\extension-formats.c" C:\dev\SQLite\
-        Copy-Item "${FlowbookDir}\src\extensions\extension-formats.def" C:\dev\SQLite\
+        $repoRoot = (Get-Location).Path
+        Copy-Item "$repoRoot\src\extensions\extension-formats.c" C:\dev\SQLite\
+        Copy-Item "$repoRoot\src\extensions\extension-formats.def" C:\dev\SQLite\
         Set-Location C:\dev\SQLite
         cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
   - id: spacer-before-win-sqlcipher
