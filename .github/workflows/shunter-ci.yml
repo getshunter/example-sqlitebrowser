@@ -1,0 +1,111 @@
+name: Shunter CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.bundle }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle: [SQLite, SQLCipher]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 5 and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libfuse2t64 libicu-dev libqcustomplot-dev libqscintilla2-qt5-dev libqt5svg5 qttools5-dev libssl-dev pkg-config curl wget
+
+      - name: Run DB Browser for SQLite Flowbook
+        uses: getshunter/shunter-action@v1
+        with:
+          version: '0.9.0.1461'
+          file: sqlitebrowser.flowbook
+          flow: main
+          artifact-name: sqlitebrowser-linux-${{ matrix.bundle }}.html
+          variables: |
+            Os=linux
+            Bundle=${{ matrix.bundle }}
+            PackageAppImage=true
+
+  windows:
+    name: Windows x64 (SQLite + SQLCipher)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ICU_VERSION: "78.3"
+      OPENSSL_INCLUDE_DIR: C:\dev\OpenSSL\include
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install OpenSSL 3.x
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Location "$env:GITHUB_WORKSPACE\tools\windows"
+          python -m pip install --disable-pip-version-check -r requirements/download_latest_openssl.txt
+          $OpenSSLInstallerFileName = (python download_latest_openssl.py).Trim()
+          $Installer = Start-Process -FilePath ".\$OpenSSLInstallerFileName" -ArgumentList '/ALLUSERS /verysilent /dir="C:\dev\OpenSSL"' -Wait -PassThru
+          if ($Installer.ExitCode -ne 0) { throw "OpenSSL installer failed with exit code $($Installer.ExitCode)." }
+          "OPENSSL_LIB_DIR=C:\dev\OpenSSL\lib\VC\x64\MD" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OPENSSL_ARCH_INCLUDE_DIR=C:\dev\OpenSSL\include\x64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OPENSSL_BIN_DIR=C:\dev\OpenSSL\bin\x64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install Qt 5.15.2
+        uses: jurplel/install-qt-action@v4
+        with:
+          arch: win64_msvc2019_64
+          cache: true
+          version: 5.15.2
+
+      - name: Setup MSVC
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: amd64
+
+      - uses: seanmiddleditch/gha-setup-ninja@v4
+
+      - name: Download ICU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ICUArchiveFileName = "icu4c-$env:ICU_VERSION-Win64-MSVC2022.zip"
+          gh release download "release-$env:ICU_VERSION" --pattern $ICUArchiveFileName --pattern "SHASUM512.txt" --repo "unicode-org/icu"
+          $ExpectedHash = ((Select-String -Path SHASUM512.txt -Pattern "\*$([regex]::Escape($ICUArchiveFileName))$").Line -split '\s+')[0]
+          if (-not $ExpectedHash -or (Get-FileHash -Algorithm SHA512 $ICUArchiveFileName).Hash -ne $ExpectedHash) {
+            throw "ICU archive checksum mismatch."
+          }
+          Expand-Archive -Path $ICUArchiveFileName -DestinationPath C:\dev\ICU
+          Get-ChildItem C:\dev\ICU -Directory -Filter "bin*" | Where-Object Name -ne "bin" | Rename-Item -NewName bin
+          Get-ChildItem C:\dev\ICU -Directory -Filter "lib*" | Where-Object Name -ne "lib" | Rename-Item -NewName lib
+          "C:\dev\ICU\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run DB Browser for SQLite Flowbook
+        uses: getshunter/shunter-action@v1
+        with:
+          version: '0.9.0.1461'
+          file: sqlitebrowser.flowbook
+          flow: main
+          artifact-name: sqlitebrowser-windows-x64.html
+          variables: |
+            Os=windows
+            QtMajor=Qt5

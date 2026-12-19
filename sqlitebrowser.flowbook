@@ -1,0 +1,517 @@
+variables:
+- group: Build
+  values:
+  - name: Os
+    value: linux
+  - name: Bundle
+    value: SQLite
+  - name: BuildType
+    value: Release
+  - name: QtMajor
+    value: Qt5
+  - name: PackageAppImage
+    value: 'true'
+  - name: CMake
+    value: $settings{tools.cmake:-cmake}
+  - name: CTest
+    value: $settings{tools.ctest:-ctest}
+flows:
+- id: main
+  name: Build and test DB Browser for SQLite
+  description: Dispatch to the Windows or Linux CI Flow based on the Os variable.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-dispatch
+    type: comment
+    name: Select platform build pipeline
+    properties:
+      comment: Select platform build pipeline
+  - id: if-windows
+    type: if
+    properties:
+      mode: Compare
+      left: ${Os}
+      operator: Equals
+      right: windows
+    children:
+    - id: label-windows-ci
+      type: comment
+      name: Run Windows SQLite and SQLCipher build and tests
+      properties:
+        comment: Run Windows SQLite and SQLCipher build and tests
+    - id: run-windows-ci
+      type: run-flow
+      properties:
+        flow: windows-ci
+  - id: else-linux
+    type: else
+    children:
+    - id: label-linux-ci
+      type: comment
+      name: Run Linux build, tests, and AppImage packaging
+      properties:
+        comment: Run Linux build, tests, and AppImage packaging
+    - id: run-linux-ci
+      type: run-flow
+      properties:
+        flow: linux-ci
+- id: linux-ci
+  name: Linux CI pipeline
+  description: Build SQLite or SQLCipher backend, compile DB Browser for SQLite, run CTest, and optionally package an AppImage.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-linux-prepare
+    type: comment
+    name: Prepare JUnit output folder and database backend
+    properties:
+      comment: Prepare JUnit output folder and database backend
+  - id: run-linux-prepare
+    type: run-flow
+    properties:
+      flow: linux-prepare
+  - id: spacer-before-linux-build
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linux-build
+    type: comment
+    name: Configure and compile DB Browser for SQLite
+    properties:
+      comment: Configure and compile DB Browser for SQLite
+  - id: run-linux-build
+    type: run-flow
+    properties:
+      flow: linux-build
+  - id: spacer-before-linux-test
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linux-test
+    type: comment
+    name: Run Linux CTest unit tests
+    properties:
+      comment: Run Linux CTest unit tests
+  - id: run-linux-test
+    type: run-flow
+    properties:
+      flow: linux-test
+  - id: spacer-before-linux-package
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linux-package
+    type: comment
+    name: Package Linux AppImage when enabled
+    properties:
+      comment: Package Linux AppImage when enabled
+  - id: if-package-appimage
+    type: if
+    properties:
+      mode: Compare
+      left: ${PackageAppImage}
+      operator: IsTrue
+    children:
+    - id: label-run-linux-package
+      type: comment
+      name: Build AppImage bundle
+      properties:
+        comment: Build AppImage bundle
+    - id: run-linux-package
+      type: run-flow
+      properties:
+        flow: linux-package
+- id: linux-prepare
+  name: Prepare Linux backend
+  description: Build and install the selected SQLite or SQLCipher library from source.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-create-dirs
+    type: comment
+    name: Ensure Shunter report and build directories exist
+    properties:
+      comment: Ensure Shunter report and build directories exist
+  - id: create-junit-dir
+    type: create-directory
+    properties:
+      directory: ${FlowbookDir}/.shunter/junit
+  - id: spacer-before-backend
+    type: comment
+    properties:
+      comment: ''
+  - id: label-backend
+    type: comment
+    name: Build selected database backend (SQLCipher or SQLite)
+    properties:
+      comment: Build selected database backend (SQLCipher or SQLite)
+  - id: if-sqlcipher
+    type: if
+    properties:
+      mode: Compare
+      left: ${Bundle}
+      operator: Equals
+      right: SQLCipher
+    children:
+    - id: label-build-sqlcipher
+      type: comment
+      name: Clone, compile, and install SQLCipher
+      properties:
+        comment: Clone, compile, and install SQLCipher
+    - id: build-sqlcipher
+      type: run-command
+      properties:
+        command: |
+          rm -rf .shunter/sqlcipher
+          git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher .shunter/sqlcipher
+          cd .shunter/sqlcipher
+          git checkout "$(git describe --tags --abbrev=0)"
+          LDFLAGS="-lcrypto -Wl,-soname,libsqlcipher.so.0" ./configure --prefix="$PWD/prefix" --with-tempstore=yes --enable-load-extension --disable-tcl --with-icu-config=pkg-config CFLAGS="-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLCIPHER_CRYPTO_OPENSSL -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_STAT4 -DSQLITE_HAS_CODEC -DSQLITE_SOUNDEX"
+          make -j"$(nproc)"
+          sudo make install
+          cp "${FlowbookDir}/tools/linux/sqlcipher_rename.sh" .
+          chmod +x sqlcipher_rename.sh
+          sudo ./sqlcipher_rename.sh
+  - id: else-sqlite
+    type: else
+    children:
+    - id: label-build-sqlite
+      type: comment
+      name: Download, verify SHA3-256, compile, and install SQLite
+      properties:
+        comment: Download, verify SHA3-256, compile, and install SQLite
+    - id: build-sqlite
+      type: run-command
+      properties:
+        command: |
+          rm -rf .shunter/sqlite
+          mkdir -p .shunter/sqlite
+          cd .shunter/sqlite
+          TARBALL=$(curl -s https://sqlite.org/download.html | awk '/<!--/,/-->/ {print}' | grep 'sqlite-autoconf' | cut -d ',' -f 3)
+          SHA3=$(curl -s https://sqlite.org/download.html | awk '/<!--/,/-->/ {print}' | grep 'sqlite-autoconf' | cut -d ',' -f 5)
+          curl -LsS -o sqlite.tar.gz "https://sqlite.org/$TARBALL"
+          VERIFY=$(openssl dgst -sha3-256 sqlite.tar.gz | cut -d ' ' -f 2)
+          if [ "$SHA3" != "$VERIFY" ]; then
+            echo "SQLite tarball checksum mismatch."
+            exit 1
+          fi
+          tar -xzf sqlite.tar.gz
+          cd sqlite-autoconf-*
+          CPPFLAGS="-DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_MAX_VARIABLE_NUMBER=250000 -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1 -DSQLITE_MAX_ATTACHED=125 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_SNAPSHOT=1" ./configure --disable-shared --with-icu-config=pkg-config
+          make -j"$(nproc)"
+          sudo make install
+- id: linux-build
+  name: Build Linux application
+  description: Configure CMake with Ninja and install DB Browser for SQLite into appdir/usr.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-linux-configure
+    type: comment
+    name: Configure CMake for Linux bundle
+    properties:
+      comment: Configure CMake for Linux bundle
+  - id: if-linux-sqlcipher-cfg
+    type: if
+    properties:
+      mode: Compare
+      left: ${Bundle}
+      operator: Equals
+      right: SQLCipher
+    children:
+    - id: label-configure-linux-sqlcipher
+      type: comment
+      name: Configure CMake with SQLCipher
+      properties:
+        comment: Configure CMake with SQLCipher
+    - id: configure-linux-sqlcipher
+      type: run-command
+      properties:
+        command: ${CMake} -G Ninja -S . -B appbuild -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_PREFIX_PATH=${FlowbookDir}/.shunter/sqlcipher/prefix" "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=ON
+  - id: else-linux-sqlite-cfg
+    type: else
+    children:
+    - id: label-configure-linux-sqlite
+      type: comment
+      name: Configure CMake with static SQLite and ICU
+      properties:
+        comment: Configure CMake with static SQLite and ICU
+    - id: configure-linux-sqlite
+      type: run-command
+      properties:
+        command: |
+          EXTRA_LIBS=$(pkg-config --libs icu-i18n)
+          ${CMake} -G Ninja -S . -B appbuild -DCMAKE_CXX_STANDARD_LIBRARIES="${EXTRA_LIBS}" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
+  - id: spacer-before-linux-compile
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linux-compile
+    type: comment
+    name: Build and stage into appdir/usr
+    properties:
+      comment: Build and stage into appdir/usr
+  - id: linux-compile
+    type: run-command
+    properties:
+      command: ${CMake} --build appbuild --target install --parallel
+- id: linux-test
+  name: Run Linux CTest suite
+  description: Run unit tests headlessly and attach JUnit XML results.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-linux-ctest
+    type: comment
+    name: Execute CTest and export JUnit XML
+    properties:
+      comment: Execute CTest and export JUnit XML
+      description: Adds --output-junit so Shunter's HTML report populates the Test Results tab.
+  - id: linux-ctest
+    type: run-command
+    properties:
+      command: ${CTest} --test-dir appbuild --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/linux-${Bundle}.xml"
+      environment:
+        QT_QPA_PLATFORM: offscreen
+        LD_LIBRARY_PATH: /usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib
+      artifacts:
+      - path: ${FlowbookDir}/.shunter/junit/linux-${Bundle}.xml
+        type: junit
+        name: Linux ${Bundle} CTest suite
+- id: linux-package
+  name: Package Linux AppImage
+  description: Bundle Qt translations and build a standalone Linux AppImage using linuxdeploy.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-build-appimage
+    type: comment
+    name: Collect Qt translations and build AppImage
+    properties:
+      comment: Collect Qt translations and build AppImage
+  - id: build-appimage
+    type: run-command
+    properties:
+      command: |
+        wget -c -nv "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$(uname -m).AppImage"
+        wget -c -nv "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-$(uname -m).AppImage"
+        chmod a+x "linuxdeploy-$(uname -m).AppImage" "linuxdeploy-plugin-qt-$(uname -m).AppImage"
+        export VERSION="dev-$(git rev-parse --short HEAD)"
+        export APPIMAGE_EXTRACT_AND_RUN=1
+        QT_TRANSLATIONS=$(qmake -query QT_INSTALL_TRANSLATIONS)
+        python3 tools/collect_qt_translations.py --qt-translations "$QT_TRANSLATIONS" --copy-to appdir/usr/translations
+        LD_LIBRARY_PATH="/usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:${LD_LIBRARY_PATH:-}" "./linuxdeploy-$(uname -m).AppImage" --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+        for i in DB_Browser_for_SQLite*; do mv "$i" "${i//_/.}"; done
+        if [ "${Bundle}" = "SQLCipher" ]; then
+          for FILE in DB.Browser.for.SQLite*.AppImage; do mv -v "$FILE" "${FILE/SQLite/SQLCipher}"; done
+        fi
+      artifacts:
+      - path: ${FlowbookDir}/DB.Browser.for.*.AppImage
+        type: file
+        name: Linux ${Bundle} AppImage
+- id: windows-ci
+  name: Windows CI pipeline
+  description: Build SQLite, formats extension, and SQLCipher on Windows, then build and test both SQLite and SQLCipher variants.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-windows-prepare
+    type: comment
+    name: Build SQLite, formats.dll, and SQLCipher dependencies
+    properties:
+      comment: Build SQLite, formats.dll, and SQLCipher dependencies
+  - id: run-windows-prepare
+    type: run-flow
+    properties:
+      flow: windows-prepare
+  - id: spacer-before-windows-sqlite
+    type: comment
+    properties:
+      comment: ''
+  - id: label-windows-sqlite
+    type: comment
+    name: Build and test Windows SQLite variant
+    properties:
+      comment: Build and test Windows SQLite variant
+  - id: run-windows-sqlite
+    type: run-flow
+    properties:
+      flow: windows-sqlite
+  - id: spacer-before-windows-sqlcipher
+    type: comment
+    properties:
+      comment: ''
+  - id: label-windows-sqlcipher
+    type: comment
+    name: Build and test Windows SQLCipher variant
+    properties:
+      comment: Build and test Windows SQLCipher variant
+  - id: run-windows-sqlcipher
+    type: run-flow
+    properties:
+      flow: windows-sqlcipher
+- id: windows-prepare
+  name: Prepare Windows backends
+  description: Build sqlite3.dll, formats.dll, and sqlcipher.dll against preinstalled OpenSSL and ICU.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-win-create-junit
+    type: comment
+    name: Ensure JUnit output directory exists
+    properties:
+      comment: Ensure JUnit output directory exists
+  - id: win-create-junit
+    type: create-directory
+    properties:
+      directory: ${FlowbookDir}/.shunter/junit
+  - id: spacer-before-win-sqlite
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-sqlite
+    type: comment
+    name: Download and compile sqlite3.dll with ICU
+    properties:
+      comment: Download and compile sqlite3.dll with ICU
+  - id: win-build-sqlite
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        Set-Location "${FlowbookDir}\tools\windows"
+        $SQLiteArchiveFileName = (python download_latest_sqlite.py).Trim()
+        if (Test-Path C:\dev\SQLite) { Remove-Item -Recurse -Force C:\dev\SQLite }
+        Expand-Archive -Path $SQLiteArchiveFileName -DestinationPath C:\dev\ -Force
+        Move-Item -Path C:\dev\sqlite-amalgamation-* C:\dev\SQLite\
+        Set-Location C:\dev\SQLite
+        cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 '-DSQLITE_API=__declspec(dllexport)' -IC:\dev\ICU\include -link -dll -out:sqlite3.dll /LIBPATH:C:\dev\ICU\lib icuuc.lib icuin.lib
+  - id: spacer-before-win-formats
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-formats
+    type: comment
+    name: Build formats SQLite extension
+    properties:
+      comment: Build formats SQLite extension
+  - id: win-build-formats
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        Copy-Item "${FlowbookDir}\src\extensions\extension-formats.c" C:\dev\SQLite\
+        Copy-Item "${FlowbookDir}\src\extensions\extension-formats.def" C:\dev\SQLite\
+        Set-Location C:\dev\SQLite
+        cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
+  - id: spacer-before-win-sqlcipher
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-sqlcipher
+    type: comment
+    name: Clone and build sqlcipher.dll with OpenSSL and ICU
+    properties:
+      comment: Clone and build sqlcipher.dll with OpenSSL and ICU
+  - id: win-build-sqlcipher
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        if (Test-Path C:\dev\SQLCipher) { Remove-Item -Recurse -Force C:\dev\SQLCipher }
+        git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher C:\dev\SQLCipher
+        Set-Location C:\dev\SQLCipher
+        git checkout (git describe --tags --abbrev=0)
+        nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 ICUDIR=C:\dev\ICU SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=$env:OPENSSL_LIB_DIR\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I$env:OPENSSL_ARCH_INCLUDE_DIR"
+        New-Item -ItemType Directory -Force sqlcipher | Out-Null
+        Copy-Item sqlite3.h sqlcipher\
+        Move-Item VERSION VERSION.txt
+- id: windows-sqlite
+  name: Windows SQLite build and test
+  description: Configure, compile, and test the Windows SQLite variant.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-win-configure-sqlite
+    type: comment
+    name: Configure Windows SQLite build
+    properties:
+      comment: Configure Windows SQLite build
+  - id: win-configure-sqlite
+    type: run-command
+    properties:
+      command: ${CMake} -G "Ninja Multi-Config" -S . -B release-sqlite "-DCMAKE_PREFIX_PATH=C:\dev\OpenSSL;C:\dev\SQLite" "-DOPENSSL_INCLUDE_DIR=$env{OPENSSL_INCLUDE_DIR}" "-DOPENSSL_CRYPTO_LIBRARY=$env{OPENSSL_LIB_DIR}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=$env{OPENSSL_LIB_DIR}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor}
+  - id: spacer-before-win-build-sqlite
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-build-sqlite
+    type: comment
+    name: Compile Windows SQLite variant
+    properties:
+      comment: Compile Windows SQLite variant
+  - id: win-compile-sqlite
+    type: run-command
+    properties:
+      command: ${CMake} --build release-sqlite --config ${BuildType} --parallel
+  - id: spacer-before-win-test-sqlite
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-test-sqlite
+    type: comment
+    name: Run Windows SQLite CTest suite
+    properties:
+      comment: Run Windows SQLite CTest suite
+      description: Adds --output-junit so Shunter's HTML report populates the Test Results tab.
+  - id: win-test-sqlite
+    type: run-command
+    properties:
+      command: ${CTest} --test-dir release-sqlite -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlite.xml"
+      artifacts:
+      - path: ${FlowbookDir}/.shunter/junit/windows-sqlite.xml
+        type: junit
+        name: Windows SQLite CTest suite
+- id: windows-sqlcipher
+  name: Windows SQLCipher build and test
+  description: Configure, compile, and test the Windows SQLCipher variant.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-win-configure-sqlcipher
+    type: comment
+    name: Configure Windows SQLCipher build
+    properties:
+      comment: Configure Windows SQLCipher build
+  - id: win-configure-sqlcipher
+    type: run-command
+    properties:
+      command: ${CMake} -G "Ninja Multi-Config" -S . -B release-sqlcipher -Dsqlcipher=1 "-DCMAKE_PREFIX_PATH=C:\dev\OpenSSL;C:\dev\SQLCipher" "-DOPENSSL_INCLUDE_DIR=$env{OPENSSL_INCLUDE_DIR}" "-DOPENSSL_CRYPTO_LIBRARY=$env{OPENSSL_LIB_DIR}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=$env{OPENSSL_LIB_DIR}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor}
+  - id: spacer-before-win-build-sqlcipher
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-build-sqlcipher
+    type: comment
+    name: Compile Windows SQLCipher variant
+    properties:
+      comment: Compile Windows SQLCipher variant
+  - id: win-compile-sqlcipher
+    type: run-command
+    properties:
+      command: ${CMake} --build release-sqlcipher --config ${BuildType} --parallel
+  - id: spacer-before-win-test-sqlcipher
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-test-sqlcipher
+    type: comment
+    name: Run Windows SQLCipher CTest suite
+    properties:
+      comment: Run Windows SQLCipher CTest suite
+      description: Adds --output-junit so Shunter's HTML report populates the Test Results tab.
+  - id: win-test-sqlcipher
+    type: run-command
+    properties:
+      command: ${CTest} --test-dir release-sqlcipher -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml"
+      artifacts:
+      - path: ${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml
+        type: junit
+        name: Windows SQLCipher CTest suite

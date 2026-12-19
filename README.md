@@ -1,3 +1,9 @@
+> **Shunter CI Showcase Fork** — This is a fork of [`sqlitebrowser/sqlitebrowser`](https://github.com/sqlitebrowser/sqlitebrowser) running its Windows and Linux CMake/Qt/SQLite/SQLCipher build, CTest suite, and AppImage packaging through a single [`sqlitebrowser.flowbook`](sqlitebrowser.flowbook) with [Shunter](https://getshunter.github.io/). See [`SHUNTER.md`](SHUNTER.md) for the Before/After comparison and how to step through this CI build locally.
+>
+> [![Shunter CI](https://github.com/getshunter/example-sqlitebrowser/actions/workflows/shunter-ci.yml/badge.svg)](https://github.com/getshunter/example-sqlitebrowser/actions/workflows/shunter-ci.yml)
+
+---
+
 # DB Browser for SQLite
 
 [![Join the chat at https://gitter.im/sqlitebrowser/sqlitebrowser][gitter-img]][gitter]
