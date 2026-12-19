@@ -296,9 +296,15 @@ flows:
         QT_TRANSLATIONS=$(qmake -query QT_INSTALL_TRANSLATIONS)
         python3 tools/collect_qt_translations.py --qt-translations "$QT_TRANSLATIONS" --copy-to appdir/usr/translations
         LD_LIBRARY_PATH="/usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$${LD_LIBRARY_PATH:-}" "./linuxdeploy-$(uname -m).AppImage" --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
-        for i in DB_Browser_for_SQLite*; do mv "$i" "$${i//_/.}"; done
+        for i in DB_Browser_for_SQLite*; do
+          new_name=$(printf '%s' "$i" | tr '_' '.')
+          mv "$i" "$new_name"
+        done
         if [ "${Bundle}" = "SQLCipher" ]; then
-          for FILE in DB.Browser.for.SQLite*.AppImage; do mv -v "$FILE" "$${FILE/SQLite/SQLCipher}"; done
+          for FILE in DB.Browser.for.SQLite*.AppImage; do
+            new_file=$(printf '%s' "$FILE" | sed 's/SQLite/SQLCipher/')
+            mv -v "$FILE" "$new_file"
+          done
         fi
       artifacts:
       - path: ${FlowbookDir}/DB.Browser.for.*.AppImage
@@ -419,6 +425,8 @@ flows:
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
+        $msvcBin = Split-Path (Get-Command cl.exe).Source
+        $env:PATH = "$msvcBin;$env:PATH"
         if (Test-Path C:\dev\SQLCipher) { Remove-Item -Recurse -Force C:\dev\SQLCipher }
         git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher C:\dev\SQLCipher
         Set-Location C:\dev\SQLCipher
