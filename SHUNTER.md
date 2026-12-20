@@ -13,4 +13,8 @@ This repository is a showcase fork of [`sqlitebrowser/sqlitebrowser`](https://gi
 
 1. Install [Shunter](https://getshunter.github.io/download/) (Windows x64 or Linux x64).
 2. Clone this repository and open `sqlitebrowser.flowbook` in Shunter.
-3. Choose the Flow (`main`, `linux-build`, `windows-sqlite`, etc.), press **`F10`** to step through tasks with live variable previews, and inspect the HTML build report and **Test Results** tab.
+3. On **Windows**, run the **Local Development** Flows in order:
+   - **`Check local dev environment`** (`check-dev-env`) — checks Visual Studio, Python, Git, and repo-local dependencies.
+   - **`Install local Windows dependencies`** (`install-windows-deps`) — downloads ICU, OpenSSL 3.x, and Qt 5.15.2 into `.shunter/deps/` without modifying system directories or requiring administrator privileges.
+   - **`Local Windows build and test`** (`local-windows`) — auto-detects Visual Studio via `vswhere.exe`, builds `sqlite3.dll`, `formats.dll`, and `sqlcipher.dll`, compiles both SQLite and SQLCipher variants of DB Browser for SQLite, and runs both CTest suites through the standard `windows-ci` pipeline.
+4. On **Linux**, install the Qt 5 / ICU / OpenSSL dev packages (listed by `check-dev-env`), choose `main` (or `linux-build` / `linux-test`), press **`F10`** to step through tasks with live variable previews, and inspect the HTML build report and **Test Results** tab.

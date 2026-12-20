@@ -14,6 +14,7 @@ variables:
     value: 'true'
   - name: PackageWindows
     value: 'true'
+    mutable: true
   - name: Arch
     value: x64
   - name: CMake
@@ -56,6 +57,12 @@ variables:
     value: '78.3'
   - name: QtVersion
     value: 5.15.2
+  - name: ShortSha
+    value: ''
+    mutable: true
+  - name: VCRedistPath
+    value: ''
+    mutable: true
 flows:
 - id: main
   name: Build and test DB Browser for SQLite
@@ -640,81 +647,151 @@ flows:
   description: Bundle SQLite, SQLCipher, Qt, OpenSSL, ICU, VC++ CRT, and SQLean into a validated WiX MSI installer and portable ZIP archive.
   working-directory: ${FlowbookDir}
   tasks:
+  - id: label-win-package-version
+    type: comment
+    name: Resolve short Git commit SHA for package filenames
+    properties:
+      comment: Resolve short Git commit SHA for package filenames
+  - id: win-get-short-sha
+    type: run-command
+    name: Read short Git SHA
+    properties:
+      command: git rev-parse --short HEAD
+  - id: win-capture-short-sha
+    type: set-variable
+    name: Store short Git SHA
+    properties:
+      source: TaskOutput
+      source-task: win-get-short-sha
+      trim: true
+      variable-name: ShortSha
+  - id: spacer-before-win-sqlean
+    type: comment
+    properties:
+      comment: ''
   - id: label-win-download-sqlean
     type: comment
-    name: Download SQLean SQLite extension
+    name: Download and extract SQLean SQLite extension
     properties:
-      comment: Download SQLean SQLite extension
-  - id: win-download-sqlean
+      comment: Download and extract SQLean SQLite extension
+  - id: win-clean-sqlean-dir
+    type: delete-directory
+    name: Remove previous sqlean directory
+    properties:
+      directory: ${FlowbookDir}/sqlean
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-clean-sqlean-zip
+    type: delete-files
+    name: Remove previous sqlean archive
+    properties:
+      pattern: ${FlowbookDir}/sqlean-win-*.zip
+      fail-if-no-match: false
+  - id: if-win-sqlean-x86
+    type: if
+    properties:
+      mode: Compare
+      left: ${Arch}
+      operator: Equals
+      right: x86
+    children:
+    - id: win-download-sqlean-x86
+      type: run-command
+      name: Download SQLean 0.27.4 for x86
+      properties:
+        command: gh release download 0.27.4 --pattern "sqlean-win-x86.zip" --repo "nalgeon/sqlean"
+  - id: else-win-sqlean-latest
+    type: else
+    children:
+    - id: win-download-sqlean-latest
+      type: run-command
+      name: Download latest SQLean release for ${Arch}
+      properties:
+        command: gh release download --pattern "sqlean-win-${Arch}.zip" --repo "nalgeon/sqlean"
+  - id: win-extract-sqlean
+    type: extract-archive
+    name: Extract SQLean extension
+    properties:
+      archive-path: ${FlowbookDir}/sqlean-win-${Arch}.zip
+      destination: ${FlowbookDir}/sqlean
+      format: Zip
+      overwrite: true
+  - id: spacer-before-win-vcredist
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-vcredist
+    type: comment
+    name: Locate Visual C++ runtime DLLs for app-local bundling
+    properties:
+      comment: Locate Visual C++ runtime DLLs for app-local bundling
+  - id: win-find-vcredist
     type: run-powershell
+    name: Locate newest Microsoft.VC*.CRT directory
     properties:
       run-inline-powershell-script: true
+      environment:
+        ARCH: ${Arch}
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        $repoRoot = (Get-Location).Path
-        $sqleanDir = Join-Path $repoRoot 'sqlean'
-        if (Test-Path $sqleanDir) { Remove-Item -Recurse -Force $sqleanDir }
-        $zipName = "sqlean-win-${Arch}.zip"
-        if (Test-Path $zipName) { Remove-Item -Force $zipName }
-        if ("${Arch}" -eq "x86") {
-          gh release download 0.27.4 --pattern $zipName --repo "nalgeon/sqlean"
-        } else {
-          gh release download --pattern $zipName --repo "nalgeon/sqlean"
-        }
-        Expand-Archive -Path $zipName -DestinationPath $sqleanDir -Force
+        if (-not $env:VCToolsRedistDir) { throw "VCToolsRedistDir is not set." }
+        $crt = Get-ChildItem (Join-Path $env:VCToolsRedistDir $env:ARCH) -Directory -Filter "Microsoft.VC*.CRT" | Sort-Object Name | Select-Object -Last 1
+        if (-not $crt) { throw "Could not locate Microsoft.VC*.CRT for '$env:ARCH' under '$env:VCToolsRedistDir'." }
+        Write-Output $crt.FullName
+  - id: win-capture-vcredist
+    type: set-variable
+    name: Store VCRedistPath
+    properties:
+      source: TaskOutput
+      source-task: win-find-vcredist
+      trim: true
+      variable-name: VCRedistPath
   - id: spacer-before-win-create-msi
     type: comment
     properties:
       comment: ''
   - id: label-win-create-msi
     type: comment
-    name: Resolve VC++ runtime DLLs and build WiX MSI installer
+    name: Build and publish WiX MSI installer
     properties:
-      comment: Resolve VC++ runtime DLLs and build WiX MSI installer
-  - id: win-create-msi
-    type: run-powershell
+      comment: Build and publish WiX MSI installer
+  - id: win-clean-msi
+    type: delete-files
+    name: Remove previous MSI files
     properties:
-      run-inline-powershell-script: true
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        $repoRoot = (Get-Location).Path
-        if (-not $env:VCToolsRedistDir) {
-          throw "VCToolsRedistDir is not set. Activate the MSVC developer environment first."
-        }
-        $crtDir = Get-ChildItem (Join-Path $env:VCToolsRedistDir "${Arch}") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
-        if ($null -eq $crtDir) {
-          throw "Could not locate Visual C++ runtime DLLs for '${Arch}' under '$env:VCToolsRedistDir'."
-        }
-        foreach ($dll in @("msvcp140.dll", "vcruntime140.dll")) {
-          if (-not (Test-Path (Join-Path $crtDir.FullName $dll))) {
-            throw "'$dll' is missing from '$($crtDir.FullName)'."
-          }
-        }
-        $env:VCRedistPath = $crtDir.FullName
-        $env:ExePath = $repoRoot
-        $env:ICUPath = "C:\dev\ICU"
-        $env:OpenSSLBinPath = $env:OPENSSL_BIN_DIR
-        $env:OpenSSL1BinPath = $env:OPENSSL1_BIN_DIR
-        $env:SQLCipherPath = "C:\dev\SQLCipher"
-        $env:SqleanPath = Join-Path $repoRoot 'sqlean'
-        $env:SQLitePath = "C:\dev\SQLite"
-        $shortSha = (git rev-parse --short HEAD).Trim()
-        Set-Location (Join-Path $repoRoot 'installer\windows')
-        Get-ChildItem -Filter 'DB.Browser.for.SQLite-*.msi' -ErrorAction SilentlyContinue | Remove-Item -Force
-        .\build.cmd ${Arch}
-        $builtMsi = Get-ChildItem -Filter 'DB.Browser.for.SQLite-*.msi' | Select-Object -First 1
-        if ($null -eq $builtMsi) {
-          throw "WiX build did not produce an MSI file."
-        }
-        $finalMsiName = "DB.Browser.for.SQLite-dev-$shortSha-win-${Arch}.msi"
-        Move-Item -Path $builtMsi.FullName -Destination $finalMsiName -Force
-        Write-Output "Created installer: $finalMsiName"
-      artifacts:
-      - path: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-*.msi
-        type: file
-        name: Windows ${Arch} MSI installer
+      pattern: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-*.msi
+      fail-if-no-match: false
+  - id: win-build-msi
+    type: run-command
+    name: Run WiX installer build.cmd
+    properties:
+      working-directory: ${FlowbookDir}/installer/windows
+      command: cmd /c build.cmd ${Arch}
+      environment:
+        VCRedistPath: ${VCRedistPath}
+        ExePath: ${FlowbookDir}
+        ICUPath: ${DepsRoot}\ICU
+        OpenSSLBinPath: ${OpenSslBinDir}
+        OpenSSL1BinPath: $env{OPENSSL1_BIN_DIR}
+        SQLCipherPath: ${DepsRoot}\SQLCipher
+        SqleanPath: ${FlowbookDir}\sqlean
+        SQLitePath: ${DepsRoot}\SQLite
+  - id: win-rename-msi
+    type: copy-files
+    name: Rename MSI with commit SHA
+    properties:
+      mode: Move
+      from-path: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-${Arch}.msi
+      to-path: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi
+      overwrite: true
+  - id: win-publish-msi
+    type: publish-artifact
+    name: Publish Windows MSI installer artifact
+    properties:
+      name: Windows ${Arch} MSI installer
+      source: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi
+      required: true
   - id: spacer-before-win-validate-msi
     type: comment
     properties:
@@ -725,60 +802,54 @@ flows:
     properties:
       comment: Validate MSI installer with WiX smoke.exe ICE checks
   - id: win-validate-msi
-    type: run-powershell
+    type: run-command
+    name: Run WiX smoke.exe ICE validation
     properties:
-      run-inline-powershell-script: true
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $false
-        $smoke = "$env:WIX\bin\smoke.exe"
-        if (-not $env:WIX -or -not (Test-Path $smoke)) {
-          throw "Could not find smoke.exe of WiX Toolset v3 under WIX ('$env:WIX')."
-        }
-        $msi = (Get-ChildItem 'installer\windows\DB.Browser.for.SQLite-*.msi' | Select-Object -First 1).FullName
-        if (-not $msi) {
-          throw "Could not find built MSI under installer\windows."
-        }
-        & $smoke -nologo -sice:ICE38 -sice:ICE43 -sice:ICE57 -sice:ICE61 $msi
-        if ($LASTEXITCODE -ne 0) {
-          throw "ICE validation failed with exit code $LASTEXITCODE."
-        }
+      command: '"$env{WIX}\bin\smoke.exe" -nologo -sice:ICE38 -sice:ICE43 -sice:ICE57 -sice:ICE61 "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi"'
   - id: spacer-before-win-create-zip
     type: comment
     properties:
       comment: ''
   - id: label-win-create-zip
     type: comment
-    name: Extract MSI and create portable Windows ZIP archive
+    name: Extract MSI and build portable Windows ZIP archive
     properties:
-      comment: Extract MSI and create portable Windows ZIP archive
+      comment: Extract MSI and build portable Windows ZIP archive
+  - id: win-clean-zip-staging
+    type: delete-directory
+    name: Remove previous MSI extraction staging directory
+    properties:
+      directory: ${FlowbookDir}/target
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-clean-zip
+    type: delete-files
+    name: Remove previous portable ZIP archives
+    properties:
+      pattern: ${FlowbookDir}/DB.Browser.for.SQLite-*.zip
+      fail-if-no-match: false
+  - id: win-extract-msi-admin
+    type: run-command
+    name: Extract MSI contents via msiexec administrative install
+    properties:
+      command: msiexec.exe /a "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi" /q TARGETDIR="${FlowbookDir}\target\"
   - id: win-create-zip
-    type: run-powershell
+    type: create-archive
+    name: Package portable ZIP archive
     properties:
-      run-inline-powershell-script: true
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        $repoRoot = (Get-Location).Path
-        $shortSha = (git rev-parse --short HEAD).Trim()
-        $msi = (Get-ChildItem (Join-Path $repoRoot 'installer\windows\DB.Browser.for.SQLite-*.msi') | Select-Object -First 1).FullName
-        if (-not $msi) {
-          throw "Could not find built MSI under installer\windows."
-        }
-        $targetDir = Join-Path $repoRoot 'target'
-        if (Test-Path $targetDir) { Remove-Item -Recurse -Force $targetDir }
-        $msiexec = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /q TARGETDIR=`"$targetDir\`"" -Wait -PassThru
-        if ($msiexec.ExitCode -ne 0) {
-          throw "Administrative MSI extraction failed with exit code $($msiexec.ExitCode)."
-        }
-        Get-ChildItem -Path $repoRoot -Filter 'DB.Browser.for.SQLite-*.zip' -ErrorAction SilentlyContinue | Remove-Item -Force
-        $zipPath = Join-Path $repoRoot "DB.Browser.for.SQLite-dev-$shortSha-win-${Arch}.zip"
-        Compress-Archive -Path (Join-Path $targetDir 'DB Browser for SQLite\*') -DestinationPath $zipPath -Force
-        Write-Output "Created portable archive: $zipPath"
-      artifacts:
-      - path: ${FlowbookDir}/DB.Browser.for.SQLite-*.zip
-        type: file
-        name: Windows ${Arch} portable ZIP
+      source: ${FlowbookDir}/target/DB Browser for SQLite/**
+      base-directory: ${FlowbookDir}/target/DB Browser for SQLite
+      destination: ${FlowbookDir}/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.zip
+      format: Zip
+      overwrite: true
+  - id: win-publish-zip
+    type: publish-artifact
+    name: Publish portable Windows ZIP artifact
+    properties:
+      name: Windows ${Arch} portable ZIP
+      source: ${FlowbookDir}/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.zip
+      required: true
 - id: local-windows
   name: Local Windows build and test
   section: Local Development
@@ -891,7 +962,7 @@ flows:
         if ((Test-Path $vsNinjaBin) -and -not (Get-Command ninja -ErrorAction SilentlyContinue)) { $extraPaths += $vsNinjaBin }
         $verArg = if ($env:VS_DEV_CMD_ARGS) { " $($env:VS_DEV_CMD_ARGS)" } else { "" }
         $pathJoin = ($extraPaths -join ';')
-        [Console]::Write("call `"$($env:VS_DEV_CMD)`" -arch=amd64 -host_arch=amd64$verArg -no_logo && set `"PATH=$pathJoin;%PATH%`" && ")
+        [Console]::Write("set `"PATH=$pathJoin;%PATH%`" && call `"$($env:VS_DEV_CMD)`" -arch=amd64 -host_arch=amd64$verArg -no_logo && ")
   - id: spacer-before-configure-local-vars
     type: comment
     properties:
@@ -941,6 +1012,11 @@ flows:
     properties:
       variable-name: CompilerArgs
       variable-value: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+  - id: set-local-package-windows
+    type: set-variable
+    properties:
+      variable-name: PackageWindows
+      variable-value: 'false'
   - id: spacer-before-run-local-windows-ci
     type: comment
     properties:
