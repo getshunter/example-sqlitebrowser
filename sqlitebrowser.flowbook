@@ -27,16 +27,16 @@ variables:
     value: C:\dev
     mutable: true
   - name: OpenSslIncludeDir
-    value: $env{OPENSSL_INCLUDE_DIR:-C:\dev\OpenSSL\include}
+    value: $env{OPENSSL_INCLUDE_DIR}
     mutable: true
   - name: OpenSslArchIncludeDir
-    value: $env{OPENSSL_ARCH_INCLUDE_DIR:-C:\dev\OpenSSL\include\x64}
+    value: $env{OPENSSL_ARCH_INCLUDE_DIR}
     mutable: true
   - name: OpenSslLibDir
-    value: $env{OPENSSL_LIB_DIR:-C:\dev\OpenSSL\lib\VC\x64\MD}
+    value: $env{OPENSSL_LIB_DIR}
     mutable: true
   - name: OpenSslBinDir
-    value: $env{OPENSSL_BIN_DIR:-C:\dev\OpenSSL\bin\x64}
+    value: $env{OPENSSL_BIN_DIR}
     mutable: true
   - name: QtPrefix
     value: ''
@@ -833,7 +833,7 @@ flows:
     type: run-command
     name: Extract MSI contents via msiexec administrative install
     properties:
-      command: msiexec.exe /a "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi" /q TARGETDIR="${FlowbookDir}\target\"
+      command: msiexec.exe /a "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi" /q TARGETDIR="${FlowbookDir}\target"
   - id: win-create-zip
     type: create-archive
     name: Package portable ZIP archive
