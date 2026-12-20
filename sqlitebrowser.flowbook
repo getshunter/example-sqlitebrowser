@@ -3,7 +3,6 @@ variables:
   values:
   - name: Os
     value: linux
-    mutable: true
   - name: Bundle
     value: SQLite
   - name: BuildType
@@ -14,7 +13,6 @@ variables:
     value: 'true'
   - name: PackageWindows
     value: 'true'
-    mutable: true
   - name: Arch
     value: x64
   - name: CMake
@@ -25,28 +23,16 @@ variables:
   values:
   - name: DepsRoot
     value: C:\dev
-    mutable: true
   - name: OpenSslIncludeDir
     value: $env{OPENSSL_INCLUDE_DIR}
-    mutable: true
   - name: OpenSslArchIncludeDir
     value: $env{OPENSSL_ARCH_INCLUDE_DIR}
-    mutable: true
   - name: OpenSslLibDir
     value: $env{OPENSSL_LIB_DIR}
-    mutable: true
   - name: OpenSslBinDir
     value: $env{OPENSSL_BIN_DIR}
-    mutable: true
   - name: QtPrefix
     value: ''
-    mutable: true
-  - name: VsDevCmd
-    value: ''
-    mutable: true
-  - name: VsDevCmdArgs
-    value: ''
-    mutable: true
   - name: CompilerArgs
     value: ''
   - name: IcuVersion
@@ -229,19 +215,25 @@ flows:
       name: Clone, compile, and install SQLCipher
       properties:
         comment: Clone, compile, and install SQLCipher
-    - id: linux-clean-sqlcipher
-      type: delete-directory
-      name: Remove previous SQLCipher build directory
+    - id: linux-ensure-sqlcipher-repo
+      type: if
       properties:
-        directory: ${FlowbookDir}/.shunter/sqlcipher
-        delete-tree: true
-        fail-if-directory-doesnt-exist: false
-        allow-delete-unversioned-files-in-repo: true
-    - id: linux-clone-sqlcipher
-      type: run-command
-      name: Clone SQLCipher repository
-      properties:
-        command: git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher "${FlowbookDir}/.shunter/sqlcipher"
+        mode: Compare
+        left: ${FlowbookDir}/.shunter/sqlcipher/.git
+        operator: Exists
+      children:
+      - id: linux-fetch-sqlcipher
+        type: run-command
+        properties:
+          working-directory: ${FlowbookDir}/.shunter/sqlcipher
+          command: git fetch --tags --force && git clean -fdx
+    - id: linux-clone-sqlcipher-else
+      type: else
+      children:
+      - id: linux-clone-sqlcipher
+        type: run-command
+        properties:
+          command: git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher "${FlowbookDir}/.shunter/sqlcipher"
     - id: linux-get-sqlcipher-tag
       type: run-command
       name: Resolve latest SQLCipher release tag
@@ -831,19 +823,25 @@ flows:
     name: Clone and build sqlcipher.dll with OpenSSL and ICU
     properties:
       comment: Clone and build sqlcipher.dll with OpenSSL and ICU
-  - id: win-clean-sqlcipher
-    type: delete-directory
-    name: Remove previous SQLCipher build directory
+  - id: win-ensure-sqlcipher-repo
+    type: if
     properties:
-      directory: ${DepsRoot}/SQLCipher
-      delete-tree: true
-      fail-if-directory-doesnt-exist: false
-      allow-delete-unversioned-files-in-repo: true
-  - id: win-clone-sqlcipher
-    type: run-command
-    name: Clone SQLCipher repository
-    properties:
-      command: git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher "${DepsRoot}\SQLCipher"
+      mode: Compare
+      left: ${DepsRoot}/SQLCipher/.git
+      operator: Exists
+    children:
+    - id: win-fetch-sqlcipher
+      type: run-command
+      properties:
+        working-directory: ${DepsRoot}/SQLCipher
+        command: git fetch --tags --force && git clean -fdx && git checkout -- .
+  - id: win-clone-sqlcipher-else
+    type: else
+    children:
+    - id: win-clone-sqlcipher
+      type: run-command
+      properties:
+        command: git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher "${DepsRoot}\SQLCipher"
   - id: win-get-sqlcipher-tag
     type: run-command
     name: Resolve latest SQLCipher release tag
@@ -1200,72 +1198,22 @@ flows:
       comment: Verify local Windows dependencies are installed
   - id: verify-local-icu
     type: check-file-directory
-    name: Verify local ICU library exists
     properties:
       path: ${FlowbookDir}/.shunter/deps/ICU/lib/icuuc.lib
       kind: File
       expectation: Exists
   - id: verify-local-openssl
     type: check-file-directory
-    name: Verify local OpenSSL library exists
     properties:
       path: ${FlowbookDir}/.shunter/deps/OpenSSL/lib/libcrypto.lib
       kind: File
       expectation: Exists
   - id: verify-local-qt
     type: check-file-directory
-    name: Verify local Qt ${QtVersion} installation exists
     properties:
       path: ${FlowbookDir}/.shunter/deps/Qt/${QtVersion}/msvc2019_64/bin/qmake.exe
       kind: File
       expectation: Exists
-  - id: spacer-before-detect-vs
-    type: comment
-    properties:
-      comment: ''
-  - id: label-detect-vs
-    type: comment
-    name: Locate Visual Studio Developer Command Prompt
-    properties:
-      comment: Locate Visual Studio Developer Command Prompt
-  - id: detect-vs-devcmd
-    type: run-powershell
-    properties:
-      run-inline-powershell-script: true
-      captured-output-variable: VsDevCmd
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-        if (-not (Test-Path $vswhere)) {
-          throw "vswhere.exe was not found. Install Visual Studio with the Desktop development with C++ workload."
-        }
-        $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-        if (-not $vsPath) {
-          throw "No Visual Studio installation with C++ x64 build tools was found."
-        }
-        $bat = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
-        if (-not (Test-Path $bat)) {
-          throw "VsDevCmd.bat not found at $bat"
-        }
-        [Console]::Write($bat)
-  - id: detect-vs-args
-    type: run-powershell
-    properties:
-      run-inline-powershell-script: true
-      captured-output-variable: VsDevCmdArgs
-      environment:
-        VS_DEV_CMD: ${VsDevCmd}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $vsPath = Split-Path (Split-Path (Split-Path $env:VS_DEV_CMD -Parent) -Parent) -Parent
-        $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
-        $v143 = Get-ChildItem $msvcRoot -Directory -ErrorAction SilentlyContinue |
-          Where-Object { $_.Name -like '14.4*' } |
-          Sort-Object Name |
-          Select-Object -Last 1
-        if ($v143) {
-          [Console]::Write("-vcvars_ver=$($v143.Name)")
-        }
   - id: spacer-before-load-vs-env
     type: comment
     properties:
@@ -1278,8 +1226,9 @@ flows:
   - id: load-vs-env
     type: load-environment
     properties:
-      source: Command
-      command: call "${VsDevCmd}" -arch=amd64 -host_arch=amd64 ${VsDevCmdArgs} -no_logo
+      source: VisualStudio
+      arch: amd64
+      toolset: 14.4*
   - id: spacer-before-local-path
     type: comment
     properties:
@@ -1519,14 +1468,74 @@ flows:
 - id: check-dev-env
   name: Check local dev environment
   section: Local Development
-  description: Inspect whether build tools and local Windows dependencies (Visual Studio, CMake, Ninja, Python, ICU, OpenSSL, Qt) are available.
+  description: Verify that build tools and local Windows dependencies (Visual Studio, CMake, Ninja, Python, ICU, OpenSSL, Qt) are available.
   working-directory: ${FlowbookDir}
   tasks:
+  - id: label-find-python
+    type: comment
+    name: Locate Python and check its version
+    properties:
+      comment: Locate Python and check its version
+  - id: find-python
+    type: find-tool
+    properties:
+      tool: python
+      version-arguments: --version
+      on-failure: ContinueAndFail
+  - id: spacer-before-find-git
+    type: comment
+    properties:
+      comment: ''
+  - id: label-find-git
+    type: comment
+    name: Locate git and check its version
+    properties:
+      comment: Locate git and check its version
+  - id: find-git
+    type: find-tool
+    properties:
+      tool: git
+      version-arguments: --version
+      on-failure: ContinueAndFail
+  - id: spacer-before-find-cmake
+    type: comment
+    properties:
+      comment: ''
+  - id: label-find-cmake
+    type: comment
+    name: Locate CMake and check its version
+    properties:
+      comment: Locate CMake and check its version
+  - id: find-cmake
+    type: find-tool
+    properties:
+      tool: ${CMake}
+      version-arguments: --version
+      on-failure: ContinueAndFail
+  - id: spacer-before-find-ninja
+    type: comment
+    properties:
+      comment: ''
+  - id: label-find-ninja
+    type: comment
+    name: Locate Ninja and check its version
+    properties:
+      comment: Locate Ninja and check its version
+  - id: find-ninja
+    type: find-tool
+    properties:
+      tool: ninja
+      version-arguments: --version
+      on-failure: ContinueAndFail
+  - id: spacer-before-check-platform
+    type: comment
+    properties:
+      comment: ''
   - id: label-check-platform
     type: comment
-    name: Check build tools for the current OS
+    name: Check platform-specific toolchain and local dependencies
     properties:
-      comment: Check build tools for the current OS
+      comment: Check platform-specific toolchain and local dependencies
   - id: if-check-windows
     type: if
     properties:
@@ -1535,79 +1544,89 @@ flows:
       operator: Equals
       right: Windows
     children:
-    - id: label-check-windows-tools
+    - id: label-check-vs
       type: comment
-      name: Check Windows tools and .shunter/deps
+      name: Verify Visual Studio C++ toolchain
       properties:
-        comment: Check Windows tools and .shunter/deps
-    - id: check-windows-tools
-      type: run-powershell
+        comment: Verify Visual Studio C++ toolchain
+    - id: check-vs
+      type: load-environment
       properties:
-        run-inline-powershell-script: true
-        environment:
-          QT_VERSION: ${QtVersion}
-        inline-powershell-script: |
-          $missing = @()
-          foreach ($tool in @('python', 'git', 'cmake', 'ctest', 'ninja')) {
-            $cmd = Get-Command $tool -ErrorAction SilentlyContinue
-            if ($cmd) {
-              Write-Host "[OK]      $tool -> $($cmd.Source)"
-            } else {
-              Write-Host "[INFO]    $tool (not on PATH; VS bundled tools are used automatically by Local Windows build)"
-            }
-          }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (Test-Path $vswhere) {
-            $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-            if ($vsPath) {
-              Write-Host "[OK]      Visual Studio C++ -> $vsPath"
-            } else {
-              Write-Host "[MISSING] Visual Studio C++ x64 build tools"
-              $missing += 'Visual Studio C++'
-            }
-          } else {
-            Write-Host "[MISSING] vswhere.exe (Visual Studio not found)"
-            $missing += 'Visual Studio'
-          }
-          $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
-          $qtVer = $env:QT_VERSION
-          foreach ($dep in @(
-            @{ Name = 'Local ICU'; Path = (Join-Path $depsRoot 'ICU\lib\icuuc.lib') },
-            @{ Name = 'Local OpenSSL'; Path = (Join-Path $depsRoot 'OpenSSL\lib\libcrypto.lib') },
-            @{ Name = "Local Qt $qtVer"; Path = (Join-Path $depsRoot "Qt\$qtVer\msvc2019_64\bin\qmake.exe") }
-          )) {
-            if (Test-Path $dep.Path) {
-              Write-Host "[OK]      $($dep.Name) -> $($dep.Path)"
-            } else {
-              Write-Host "[MISSING] $($dep.Name)"
-              $missing += $dep.Name
-            }
-          }
-          if ($missing.Count -gt 0) {
-            Write-Host ""
-            Write-Host "Next steps:"
-            Write-Host " 1. Run 'Install local Windows dependencies' to download ICU, OpenSSL, and Qt into .shunter/deps."
-            Write-Host " 2. Run 'Local Windows build and test' to build SQLite, SQLCipher, and DB Browser for SQLite and run CTest."
-          }
+        source: VisualStudio
+        arch: amd64
+        toolset: 14.4*
+        on-failure: ContinueAndFail
+    - id: spacer-before-check-local-deps
+      type: comment
+      properties:
+        comment: ''
+    - id: label-check-local-deps
+      type: comment
+      name: Verify local ICU, OpenSSL, and Qt dependencies under .shunter/deps
+      properties:
+        comment: Verify local ICU, OpenSSL, and Qt dependencies under .shunter/deps
+    - id: check-local-icu
+      type: check-file-directory
+      properties:
+        path: ${FlowbookDir}/.shunter/deps/ICU/lib/icuuc.lib
+        kind: File
+        expectation: Exists
+        on-failure: ContinueAndFail
+    - id: check-local-openssl
+      type: check-file-directory
+      properties:
+        path: ${FlowbookDir}/.shunter/deps/OpenSSL/lib/libcrypto.lib
+        kind: File
+        expectation: Exists
+        on-failure: ContinueAndFail
+    - id: check-local-qt
+      type: check-file-directory
+      properties:
+        path: ${FlowbookDir}/.shunter/deps/Qt/${QtVersion}/msvc2019_64/bin/qmake.exe
+        kind: File
+        expectation: Exists
+        on-failure: ContinueAndFail
   - id: else-check-linux
     type: else
     children:
-    - id: label-check-linux-tools
+    - id: label-find-gxx
       type: comment
-      name: Check Linux build tools
+      name: Locate g++ compiler
       properties:
-        comment: Check Linux build tools
-    - id: check-linux-tools
-      type: run-command
+        comment: Locate g++ compiler
+    - id: find-gxx
+      type: find-tool
       properties:
-        command: |
-          for tool in cmake ctest ninja g++ qmake pkg-config curl wget; do
-            if command -v "$tool" >/dev/null 2>&1; then
-              printf '[OK]      %s -> %s\n' "$tool" "$(command -v "$tool")"
-            else
-              printf '[MISSING] %s\n' "$tool"
-            fi
-          done
-          echo ""
-          echo "Ubuntu/Debian dependencies:"
-          echo "  sudo apt-get update && sudo apt-get install -y ninja-build ccache libfuse2t64 libicu-dev libqcustomplot-dev libqscintilla2-qt5-dev libqt5svg5 qttools5-dev libssl-dev pkg-config curl wget"
+        tool: g++
+        version-arguments: --version
+        on-failure: ContinueAndFail
+    - id: spacer-before-find-qmake
+      type: comment
+      properties:
+        comment: ''
+    - id: label-find-qmake
+      type: comment
+      name: Locate qmake
+      properties:
+        comment: Locate qmake
+    - id: find-qmake
+      type: find-tool
+      properties:
+        tool: qmake
+        version-arguments: --version
+        on-failure: ContinueAndFail
+    - id: spacer-before-find-pkgconfig
+      type: comment
+      properties:
+        comment: ''
+    - id: label-find-pkgconfig
+      type: comment
+      name: Locate pkg-config
+      properties:
+        comment: Locate pkg-config
+    - id: find-pkgconfig
+      type: find-tool
+      properties:
+        tool: pkg-config
+        version-arguments: --version
+        on-failure: ContinueAndFail
