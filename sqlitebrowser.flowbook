@@ -3,6 +3,7 @@ variables:
   values:
   - name: Os
     value: linux
+    mutable: true
   - name: Bundle
     value: SQLite
   - name: BuildType
@@ -11,10 +12,50 @@ variables:
     value: Qt5
   - name: PackageAppImage
     value: 'true'
+  - name: PackageWindows
+    value: 'true'
+  - name: Arch
+    value: x64
   - name: CMake
     value: $settings{tools.cmake:-cmake}
   - name: CTest
     value: $settings{tools.ctest:-ctest}
+- group: Windows
+  values:
+  - name: DepsRoot
+    value: C:\dev
+    mutable: true
+  - name: OpenSslIncludeDir
+    value: $env{OPENSSL_INCLUDE_DIR:-C:\dev\OpenSSL\include}
+    mutable: true
+  - name: OpenSslArchIncludeDir
+    value: $env{OPENSSL_ARCH_INCLUDE_DIR:-C:\dev\OpenSSL\include\x64}
+    mutable: true
+  - name: OpenSslLibDir
+    value: $env{OPENSSL_LIB_DIR:-C:\dev\OpenSSL\lib\VC\x64\MD}
+    mutable: true
+  - name: OpenSslBinDir
+    value: $env{OPENSSL_BIN_DIR:-C:\dev\OpenSSL\bin\x64}
+    mutable: true
+  - name: QtPrefix
+    value: ''
+    mutable: true
+  - name: VsDevCmd
+    value: ''
+    mutable: true
+  - name: VsDevCmdArgs
+    value: ''
+    mutable: true
+  - name: CmdPrefix
+    value: ''
+    mutable: true
+  - name: CompilerArgs
+    value: ''
+    mutable: true
+  - name: IcuVersion
+    value: '78.3'
+  - name: QtVersion
+    value: 5.15.2
 flows:
 - id: main
   name: Build and test DB Browser for SQLite
@@ -350,6 +391,31 @@ flows:
     type: run-flow
     properties:
       flow: windows-sqlcipher
+  - id: spacer-before-windows-package
+    type: comment
+    properties:
+      comment: ''
+  - id: label-windows-package
+    type: comment
+    name: Package Windows MSI installer and portable ZIP when enabled
+    properties:
+      comment: Package Windows MSI installer and portable ZIP when enabled
+  - id: if-package-windows
+    type: if
+    properties:
+      mode: Compare
+      left: ${PackageWindows}
+      operator: IsTrue
+    children:
+    - id: label-run-windows-package
+      type: comment
+      name: Build, validate, and archive Windows packages
+      properties:
+        comment: Build, validate, and archive Windows packages
+    - id: run-windows-package
+      type: run-flow
+      properties:
+        flow: windows-package
 - id: windows-prepare
   name: Prepare Windows backends
   description: Build sqlite3.dll, formats.dll, and sqlcipher.dll against preinstalled OpenSSL and ICU.
@@ -377,17 +443,33 @@ flows:
     type: run-powershell
     properties:
       run-inline-powershell-script: true
+      environment:
+        DEPS_ROOT: ${DepsRoot}
+        VS_DEV_CMD: ${VsDevCmd}
+        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
+        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
+          foreach ($line in $vsEnv) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
+          }
+        }
         $repoRoot = (Get-Location).Path
+        $depsRoot = $env:DEPS_ROOT
+        $sqliteDir = Join-Path $depsRoot 'SQLite'
+        $icuDir = Join-Path $depsRoot 'ICU'
+        New-Item -ItemType Directory -Force $depsRoot | Out-Null
         Set-Location "$repoRoot\tools\windows"
         $SQLiteArchiveFileName = (python download_latest_sqlite.py).Trim()
-        if (Test-Path C:\dev\SQLite) { Remove-Item -Recurse -Force C:\dev\SQLite }
-        Expand-Archive -Path $SQLiteArchiveFileName -DestinationPath C:\dev\ -Force
-        Move-Item -Path C:\dev\sqlite-amalgamation-* C:\dev\SQLite\
-        Set-Location C:\dev\SQLite
-        cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 '-DSQLITE_API=__declspec(dllexport)' -IC:\dev\ICU\include -link -dll -out:sqlite3.dll /LIBPATH:C:\dev\ICU\lib icuuc.lib icuin.lib
+        if (Test-Path $sqliteDir) { Remove-Item -Recurse -Force $sqliteDir }
+        Get-ChildItem -Path $depsRoot -Directory -Filter 'sqlite-amalgamation-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+        Expand-Archive -Path $SQLiteArchiveFileName -DestinationPath $depsRoot -Force
+        Remove-Item -Force $SQLiteArchiveFileName -ErrorAction SilentlyContinue
+        Move-Item -Path (Join-Path $depsRoot 'sqlite-amalgamation-*') -Destination $sqliteDir
+        Set-Location $sqliteDir
+        cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 '-DSQLITE_API=__declspec(dllexport)' "-I$icuDir\include" -link -dll -out:sqlite3.dll "/LIBPATH:$icuDir\lib" icuuc.lib icuin.lib
   - id: spacer-before-win-formats
     type: comment
     properties:
@@ -401,13 +483,24 @@ flows:
     type: run-powershell
     properties:
       run-inline-powershell-script: true
+      environment:
+        DEPS_ROOT: ${DepsRoot}
+        VS_DEV_CMD: ${VsDevCmd}
+        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
+        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
+          foreach ($line in $vsEnv) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
+          }
+        }
         $repoRoot = (Get-Location).Path
-        Copy-Item "$repoRoot\src\extensions\extension-formats.c" C:\dev\SQLite\
-        Copy-Item "$repoRoot\src\extensions\extension-formats.def" C:\dev\SQLite\
-        Set-Location C:\dev\SQLite
+        $sqliteDir = Join-Path $env:DEPS_ROOT 'SQLite'
+        Copy-Item "$repoRoot\src\extensions\extension-formats.c" $sqliteDir
+        Copy-Item "$repoRoot\src\extensions\extension-formats.def" $sqliteDir
+        Set-Location $sqliteDir
         cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
   - id: spacer-before-win-sqlcipher
     type: comment
@@ -422,16 +515,33 @@ flows:
     type: run-powershell
     properties:
       run-inline-powershell-script: true
+      environment:
+        DEPS_ROOT: ${DepsRoot}
+        VS_DEV_CMD: ${VsDevCmd}
+        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
+        OPENSSL_LIB_DIR: ${OpenSslLibDir}
+        OPENSSL_ARCH_INCLUDE_DIR: ${OpenSslArchIncludeDir}
       inline-powershell-script: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
+        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
+          foreach ($line in $vsEnv) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
+          }
+        }
         $msvcBin = Split-Path (Get-Command cl.exe).Source
         $env:PATH = "$msvcBin;$env:PATH"
-        if (Test-Path C:\dev\SQLCipher) { Remove-Item -Recurse -Force C:\dev\SQLCipher }
-        git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher C:\dev\SQLCipher
-        Set-Location C:\dev\SQLCipher
+        $depsRoot = $env:DEPS_ROOT
+        $sqlcipherDir = Join-Path $depsRoot 'SQLCipher'
+        $icuDir = Join-Path $depsRoot 'ICU'
+        $opensslLibDir = $env:OPENSSL_LIB_DIR
+        $opensslArchIncludeDir = $env:OPENSSL_ARCH_INCLUDE_DIR
+        if (Test-Path $sqlcipherDir) { Remove-Item -Recurse -Force $sqlcipherDir }
+        git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher $sqlcipherDir
+        Set-Location $sqlcipherDir
         git checkout (git describe --tags --abbrev=0)
-        nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 ICUDIR=C:\dev\ICU SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=$env:OPENSSL_LIB_DIR\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I$env:OPENSSL_ARCH_INCLUDE_DIR"
+        nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 "ICUDIR=$icuDir" SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=$opensslLibDir\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I$opensslArchIncludeDir"
         New-Item -ItemType Directory -Force sqlcipher | Out-Null
         Copy-Item sqlite3.h sqlcipher\
         Move-Item VERSION VERSION.txt
@@ -448,7 +558,7 @@ flows:
   - id: win-configure-sqlite
     type: run-command
     properties:
-      command: ${CMake} -G "Ninja Multi-Config" -S . -B release-sqlite "-DCMAKE_PREFIX_PATH=C:\dev\OpenSSL;C:\dev\SQLite" "-DOPENSSL_INCLUDE_DIR=$env{OPENSSL_INCLUDE_DIR}" "-DOPENSSL_CRYPTO_LIBRARY=$env{OPENSSL_LIB_DIR}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=$env{OPENSSL_LIB_DIR}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor}
+      command: ${CmdPrefix}${CMake} -G "Ninja Multi-Config" -S . -B release-sqlite "-DCMAKE_PREFIX_PATH=${DepsRoot}\OpenSSL;${DepsRoot}\SQLite;${QtPrefix}" "-DOPENSSL_INCLUDE_DIR=${OpenSslIncludeDir}" "-DOPENSSL_CRYPTO_LIBRARY=${OpenSslLibDir}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=${OpenSslLibDir}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor} ${CompilerArgs}
   - id: spacer-before-win-build-sqlite
     type: comment
     properties:
@@ -461,7 +571,7 @@ flows:
   - id: win-compile-sqlite
     type: run-command
     properties:
-      command: ${CMake} --build release-sqlite --config ${BuildType} --parallel
+      command: ${CmdPrefix}${CMake} --build release-sqlite --config ${BuildType} --parallel
   - id: spacer-before-win-test-sqlite
     type: comment
     properties:
@@ -475,7 +585,7 @@ flows:
   - id: win-test-sqlite
     type: run-command
     properties:
-      command: ${CTest} --test-dir release-sqlite -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlite.xml"
+      command: ${CmdPrefix}${CTest} --test-dir release-sqlite -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlite.xml"
       artifacts:
       - path: ${FlowbookDir}/.shunter/junit/windows-sqlite.xml
         type: junit
@@ -493,7 +603,7 @@ flows:
   - id: win-configure-sqlcipher
     type: run-command
     properties:
-      command: ${CMake} -G "Ninja Multi-Config" -S . -B release-sqlcipher -Dsqlcipher=1 "-DCMAKE_PREFIX_PATH=C:\dev\OpenSSL;C:\dev\SQLCipher" "-DOPENSSL_INCLUDE_DIR=$env{OPENSSL_INCLUDE_DIR}" "-DOPENSSL_CRYPTO_LIBRARY=$env{OPENSSL_LIB_DIR}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=$env{OPENSSL_LIB_DIR}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor}
+      command: ${CmdPrefix}${CMake} -G "Ninja Multi-Config" -S . -B release-sqlcipher -Dsqlcipher=1 "-DCMAKE_PREFIX_PATH=${DepsRoot}\OpenSSL;${DepsRoot}\SQLCipher;${QtPrefix}" "-DOPENSSL_INCLUDE_DIR=${OpenSslIncludeDir}" "-DOPENSSL_CRYPTO_LIBRARY=${OpenSslLibDir}\libcrypto.lib" "-DOPENSSL_SSL_LIBRARY=${OpenSslLibDir}\libssl.lib" -DENABLE_TESTING=ON -DQT_MAJOR=${QtMajor} ${CompilerArgs}
   - id: spacer-before-win-build-sqlcipher
     type: comment
     properties:
@@ -506,7 +616,7 @@ flows:
   - id: win-compile-sqlcipher
     type: run-command
     properties:
-      command: ${CMake} --build release-sqlcipher --config ${BuildType} --parallel
+      command: ${CmdPrefix}${CMake} --build release-sqlcipher --config ${BuildType} --parallel
   - id: spacer-before-win-test-sqlcipher
     type: comment
     properties:
@@ -520,8 +630,554 @@ flows:
   - id: win-test-sqlcipher
     type: run-command
     properties:
-      command: ${CTest} --test-dir release-sqlcipher -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml"
+      command: ${CmdPrefix}${CTest} --test-dir release-sqlcipher -C ${BuildType} --output-on-failure --output-junit "${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml"
       artifacts:
       - path: ${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml
         type: junit
         name: Windows SQLCipher CTest suite
+- id: windows-package
+  name: Package Windows MSI and ZIP
+  description: Bundle SQLite, SQLCipher, Qt, OpenSSL, ICU, VC++ CRT, and SQLean into a validated WiX MSI installer and portable ZIP archive.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-win-download-sqlean
+    type: comment
+    name: Download SQLean SQLite extension
+    properties:
+      comment: Download SQLean SQLite extension
+  - id: win-download-sqlean
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repoRoot = (Get-Location).Path
+        $sqleanDir = Join-Path $repoRoot 'sqlean'
+        if (Test-Path $sqleanDir) { Remove-Item -Recurse -Force $sqleanDir }
+        $zipName = "sqlean-win-${Arch}.zip"
+        if (Test-Path $zipName) { Remove-Item -Force $zipName }
+        if ("${Arch}" -eq "x86") {
+          gh release download 0.27.4 --pattern $zipName --repo "nalgeon/sqlean"
+        } else {
+          gh release download --pattern $zipName --repo "nalgeon/sqlean"
+        }
+        Expand-Archive -Path $zipName -DestinationPath $sqleanDir -Force
+  - id: spacer-before-win-create-msi
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-create-msi
+    type: comment
+    name: Resolve VC++ runtime DLLs and build WiX MSI installer
+    properties:
+      comment: Resolve VC++ runtime DLLs and build WiX MSI installer
+  - id: win-create-msi
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repoRoot = (Get-Location).Path
+        if (-not $env:VCToolsRedistDir) {
+          throw "VCToolsRedistDir is not set. Activate the MSVC developer environment first."
+        }
+        $crtDir = Get-ChildItem (Join-Path $env:VCToolsRedistDir "${Arch}") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+        if ($null -eq $crtDir) {
+          throw "Could not locate Visual C++ runtime DLLs for '${Arch}' under '$env:VCToolsRedistDir'."
+        }
+        foreach ($dll in @("msvcp140.dll", "vcruntime140.dll")) {
+          if (-not (Test-Path (Join-Path $crtDir.FullName $dll))) {
+            throw "'$dll' is missing from '$($crtDir.FullName)'."
+          }
+        }
+        $env:VCRedistPath = $crtDir.FullName
+        $env:ExePath = $repoRoot
+        $env:ICUPath = "C:\dev\ICU"
+        $env:OpenSSLBinPath = $env:OPENSSL_BIN_DIR
+        $env:OpenSSL1BinPath = $env:OPENSSL1_BIN_DIR
+        $env:SQLCipherPath = "C:\dev\SQLCipher"
+        $env:SqleanPath = Join-Path $repoRoot 'sqlean'
+        $env:SQLitePath = "C:\dev\SQLite"
+        $shortSha = (git rev-parse --short HEAD).Trim()
+        Set-Location (Join-Path $repoRoot 'installer\windows')
+        Get-ChildItem -Filter 'DB.Browser.for.SQLite-*.msi' -ErrorAction SilentlyContinue | Remove-Item -Force
+        .\build.cmd ${Arch}
+        $builtMsi = Get-ChildItem -Filter 'DB.Browser.for.SQLite-*.msi' | Select-Object -First 1
+        if ($null -eq $builtMsi) {
+          throw "WiX build did not produce an MSI file."
+        }
+        $finalMsiName = "DB.Browser.for.SQLite-dev-$shortSha-win-${Arch}.msi"
+        Move-Item -Path $builtMsi.FullName -Destination $finalMsiName -Force
+        Write-Output "Created installer: $finalMsiName"
+      artifacts:
+      - path: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-*.msi
+        type: file
+        name: Windows ${Arch} MSI installer
+  - id: spacer-before-win-validate-msi
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-validate-msi
+    type: comment
+    name: Validate MSI installer with WiX smoke.exe ICE checks
+    properties:
+      comment: Validate MSI installer with WiX smoke.exe ICE checks
+  - id: win-validate-msi
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $false
+        $smoke = "$env:WIX\bin\smoke.exe"
+        if (-not $env:WIX -or -not (Test-Path $smoke)) {
+          throw "Could not find smoke.exe of WiX Toolset v3 under WIX ('$env:WIX')."
+        }
+        $msi = (Get-ChildItem 'installer\windows\DB.Browser.for.SQLite-*.msi' | Select-Object -First 1).FullName
+        if (-not $msi) {
+          throw "Could not find built MSI under installer\windows."
+        }
+        & $smoke -nologo -sice:ICE38 -sice:ICE43 -sice:ICE57 -sice:ICE61 $msi
+        if ($LASTEXITCODE -ne 0) {
+          throw "ICE validation failed with exit code $LASTEXITCODE."
+        }
+  - id: spacer-before-win-create-zip
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-create-zip
+    type: comment
+    name: Extract MSI and create portable Windows ZIP archive
+    properties:
+      comment: Extract MSI and create portable Windows ZIP archive
+  - id: win-create-zip
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repoRoot = (Get-Location).Path
+        $shortSha = (git rev-parse --short HEAD).Trim()
+        $msi = (Get-ChildItem (Join-Path $repoRoot 'installer\windows\DB.Browser.for.SQLite-*.msi') | Select-Object -First 1).FullName
+        if (-not $msi) {
+          throw "Could not find built MSI under installer\windows."
+        }
+        $targetDir = Join-Path $repoRoot 'target'
+        if (Test-Path $targetDir) { Remove-Item -Recurse -Force $targetDir }
+        $msiexec = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /q TARGETDIR=`"$targetDir\`"" -Wait -PassThru
+        if ($msiexec.ExitCode -ne 0) {
+          throw "Administrative MSI extraction failed with exit code $($msiexec.ExitCode)."
+        }
+        Get-ChildItem -Path $repoRoot -Filter 'DB.Browser.for.SQLite-*.zip' -ErrorAction SilentlyContinue | Remove-Item -Force
+        $zipPath = Join-Path $repoRoot "DB.Browser.for.SQLite-dev-$shortSha-win-${Arch}.zip"
+        Compress-Archive -Path (Join-Path $targetDir 'DB Browser for SQLite\*') -DestinationPath $zipPath -Force
+        Write-Output "Created portable archive: $zipPath"
+      artifacts:
+      - path: ${FlowbookDir}/DB.Browser.for.SQLite-*.zip
+        type: file
+        name: Windows ${Arch} portable ZIP
+- id: local-windows
+  name: Local Windows build and test
+  section: Local Development
+  description: Auto-detect Visual Studio, point at repo-local dependencies in .shunter/deps, and run the standard Windows CI pipeline.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-verify-local-deps
+    type: comment
+    name: Verify local Windows dependencies are installed
+    properties:
+      comment: Verify local Windows dependencies are installed
+  - id: verify-local-deps
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      environment:
+        QT_VERSION: ${QtVersion}
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
+        $qtVer = $env:QT_VERSION
+        $checks = @(
+          @{ Name = 'ICU'; Path = (Join-Path $depsRoot 'ICU\lib\icuuc.lib') },
+          @{ Name = 'OpenSSL'; Path = (Join-Path $depsRoot 'OpenSSL\lib\libcrypto.lib') },
+          @{ Name = "Qt $qtVer"; Path = (Join-Path $depsRoot "Qt\$qtVer\msvc2019_64\bin\qmake.exe") }
+        )
+        $missing = @()
+        foreach ($c in $checks) {
+          if (Test-Path $c.Path) {
+            Write-Host "[OK]      $($c.Name) -> $($c.Path)"
+          } else {
+            Write-Host "[MISSING] $($c.Name) (expected $($c.Path))"
+            $missing += $c.Name
+          }
+        }
+        if ($missing.Count -gt 0) {
+          throw "Missing local Windows dependencies: $($missing -join ', '). Run 'Install local Windows dependencies' first."
+        }
+  - id: spacer-before-detect-vs
+    type: comment
+    properties:
+      comment: ''
+  - id: label-detect-vs
+    type: comment
+    name: Locate Visual Studio Developer Command Prompt
+    properties:
+      comment: Locate Visual Studio Developer Command Prompt
+  - id: detect-vs-devcmd
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      captured-output-variable: VsDevCmd
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        if (-not (Test-Path $vswhere)) {
+          throw "vswhere.exe was not found. Install Visual Studio with the Desktop development with C++ workload."
+        }
+        $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+        if (-not $vsPath) {
+          throw "No Visual Studio installation with C++ x64 build tools was found."
+        }
+        $bat = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
+        if (-not (Test-Path $bat)) {
+          throw "VsDevCmd.bat not found at $bat"
+        }
+        [Console]::Write($bat)
+  - id: detect-vs-args
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      captured-output-variable: VsDevCmdArgs
+      environment:
+        VS_DEV_CMD: ${VsDevCmd}
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $vsPath = Split-Path (Split-Path (Split-Path $env:VS_DEV_CMD -Parent) -Parent) -Parent
+        $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+        $v143 = Get-ChildItem $msvcRoot -Directory -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -like '14.4*' } |
+          Sort-Object Name |
+          Select-Object -Last 1
+        if ($v143) {
+          [Console]::Write("-vcvars_ver=$($v143.Name)")
+        }
+  - id: build-cmd-prefix
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      captured-output-variable: CmdPrefix
+      environment:
+        VS_DEV_CMD: ${VsDevCmd}
+        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
+        QT_VERSION: ${QtVersion}
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
+        $vsPath = Split-Path (Split-Path (Split-Path $env:VS_DEV_CMD -Parent) -Parent) -Parent
+        $qtVer = $env:QT_VERSION
+        $extraPaths = @(
+          (Join-Path $depsRoot 'ICU\bin'),
+          (Join-Path $depsRoot 'OpenSSL\bin'),
+          (Join-Path $depsRoot "Qt\$qtVer\msvc2019_64\bin"),
+          (Join-Path $depsRoot 'SQLite'),
+          (Join-Path $depsRoot 'SQLCipher')
+        )
+        $vsCmakeBin = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+        $vsNinjaBin = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+        if ((Test-Path $vsCmakeBin) -and -not (Get-Command cmake -ErrorAction SilentlyContinue)) { $extraPaths += $vsCmakeBin }
+        if ((Test-Path $vsNinjaBin) -and -not (Get-Command ninja -ErrorAction SilentlyContinue)) { $extraPaths += $vsNinjaBin }
+        $verArg = if ($env:VS_DEV_CMD_ARGS) { " $($env:VS_DEV_CMD_ARGS)" } else { "" }
+        $pathJoin = ($extraPaths -join ';')
+        [Console]::Write("call `"$($env:VS_DEV_CMD)`" -arch=amd64 -host_arch=amd64$verArg -no_logo && set `"PATH=$pathJoin;%PATH%`" && ")
+  - id: spacer-before-configure-local-vars
+    type: comment
+    properties:
+      comment: ''
+  - id: label-configure-local-vars
+    type: comment
+    name: Point Windows pipeline at repo-local dependencies
+    properties:
+      comment: Point Windows pipeline at repo-local dependencies
+  - id: set-local-os
+    type: set-variable
+    properties:
+      variable-name: Os
+      variable-value: windows
+  - id: set-local-deps-root
+    type: set-variable
+    properties:
+      variable-name: DepsRoot
+      variable-value: ${FlowbookDir}\.shunter\deps
+  - id: set-local-openssl-inc
+    type: set-variable
+    properties:
+      variable-name: OpenSslIncludeDir
+      variable-value: ${FlowbookDir}\.shunter\deps\OpenSSL\include
+  - id: set-local-openssl-arch-inc
+    type: set-variable
+    properties:
+      variable-name: OpenSslArchIncludeDir
+      variable-value: ${FlowbookDir}\.shunter\deps\OpenSSL\include
+  - id: set-local-openssl-lib
+    type: set-variable
+    properties:
+      variable-name: OpenSslLibDir
+      variable-value: ${FlowbookDir}\.shunter\deps\OpenSSL\lib
+  - id: set-local-openssl-bin
+    type: set-variable
+    properties:
+      variable-name: OpenSslBinDir
+      variable-value: ${FlowbookDir}\.shunter\deps\OpenSSL\bin
+  - id: set-local-qt-prefix
+    type: set-variable
+    properties:
+      variable-name: QtPrefix
+      variable-value: ${FlowbookDir}\.shunter\deps\Qt\${QtVersion}\msvc2019_64
+  - id: set-local-compiler-args
+    type: set-variable
+    properties:
+      variable-name: CompilerArgs
+      variable-value: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+  - id: spacer-before-run-local-windows-ci
+    type: comment
+    properties:
+      comment: ''
+  - id: label-run-local-windows-ci
+    type: comment
+    name: Run standard Windows CI pipeline
+    properties:
+      comment: Run standard Windows CI pipeline
+  - id: run-local-windows-ci
+    type: run-flow
+    properties:
+      flow: windows-ci
+- id: install-windows-deps
+  name: Install local Windows dependencies
+  section: Local Development
+  description: Download ICU, OpenSSL 3.x, and Qt 5.15.2 into .shunter/deps without modifying system directories.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-install-icu
+    type: comment
+    name: Download and verify ICU ${IcuVersion}
+    properties:
+      comment: Download and verify ICU ${IcuVersion}
+  - id: install-icu
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      environment:
+        ICU_VERSION: ${IcuVersion}
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
+        $icuDir = Join-Path $depsRoot 'ICU'
+        if (Test-Path (Join-Path $icuDir 'lib\icuuc.lib')) {
+          Write-Host "ICU is already installed at $icuDir"
+          exit 0
+        }
+        $dlDir = Join-Path $depsRoot '_downloads'
+        New-Item -ItemType Directory -Force $dlDir | Out-Null
+        $ver = $env:ICU_VERSION
+        $zipName = "icu4c-$ver-Win64-MSVC2022.zip"
+        $baseUrl = "https://github.com/unicode-org/icu/releases/download/release-$ver"
+        $zipPath = Join-Path $dlDir $zipName
+        $shaPath = Join-Path $dlDir 'SHASUM512.txt'
+        Write-Host "Downloading $zipName..."
+        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath
+        Invoke-WebRequest -Uri "$baseUrl/SHASUM512.txt" -OutFile $shaPath
+        $expected = ((Select-String -Path $shaPath -Pattern "\*$([regex]::Escape($zipName))$").Line -split '\s+')[0]
+        $actual = (Get-FileHash -Algorithm SHA512 $zipPath).Hash
+        if (-not $expected -or $actual -ne $expected) {
+          throw "ICU archive SHA-512 mismatch (expected $expected, got $actual)."
+        }
+        if (Test-Path $icuDir) { Remove-Item -Recurse -Force $icuDir }
+        Expand-Archive -Path $zipPath -DestinationPath $icuDir -Force
+        Get-ChildItem $icuDir -Directory -Filter 'bin*' | Where-Object Name -ne 'bin' | Rename-Item -NewName bin
+        Get-ChildItem $icuDir -Directory -Filter 'lib*' | Where-Object Name -ne 'lib' | Rename-Item -NewName lib
+        Write-Host "Installed ICU $ver to $icuDir"
+  - id: spacer-before-install-openssl
+    type: comment
+    properties:
+      comment: ''
+  - id: label-install-openssl
+    type: comment
+    name: Install OpenSSL 3.x (Win64) via aqtinstall
+    properties:
+      comment: Install OpenSSL 3.x (Win64) via aqtinstall
+  - id: install-openssl
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repoRoot = (Get-Location).Path
+        $depsRoot = Join-Path $repoRoot '.shunter\deps'
+        $opensslDir = Join-Path $depsRoot 'OpenSSL'
+        if (Test-Path (Join-Path $opensslDir 'lib\libcrypto.lib')) {
+          Write-Host "OpenSSL is already installed at $opensslDir"
+          exit 0
+        }
+        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+          throw "python was not found on PATH. Install Python 3 before running this flow."
+        }
+        $venvDir = Join-Path $repoRoot '.shunter\venv'
+        $aqtExe = Join-Path $venvDir 'Scripts\aqt.exe'
+        if (-not (Test-Path $aqtExe)) {
+          Write-Host "Creating local Python venv for aqtinstall at $venvDir..."
+          python -m venv $venvDir
+          & (Join-Path $venvDir 'Scripts\python.exe') -m pip install --upgrade pip aqtinstall
+        }
+        $stageDir = Join-Path $depsRoot '_openssl_stage'
+        if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+        New-Item -ItemType Directory -Force $stageDir | Out-Null
+        Write-Host "Installing OpenSSL 3.x (Win_x64) into $opensslDir..."
+        & $aqtExe install-tool windows desktop tools_opensslv3_x64 qt.tools.opensslv3.win_x64 -O $stageDir
+        $win64Dir = Join-Path $stageDir 'Tools\OpenSSLv3\Win_x64'
+        if (-not (Test-Path (Join-Path $win64Dir 'lib\libcrypto.lib'))) {
+          throw "Expected OpenSSL layout not found under $win64Dir"
+        }
+        if (Test-Path $opensslDir) { Remove-Item -Recurse -Force $opensslDir }
+        Move-Item -Path $win64Dir -Destination $opensslDir
+        Remove-Item -Recurse -Force $stageDir -ErrorAction SilentlyContinue
+        Write-Host "Installed OpenSSL 3.x to $opensslDir"
+  - id: spacer-before-install-qt
+    type: comment
+    properties:
+      comment: ''
+  - id: label-install-qt
+    type: comment
+    name: Install Qt ${QtVersion} (win64_msvc2019_64) via aqtinstall
+    properties:
+      comment: Install Qt ${QtVersion} (win64_msvc2019_64) via aqtinstall
+  - id: install-qt
+    type: run-powershell
+    properties:
+      run-inline-powershell-script: true
+      environment:
+        QT_VERSION: ${QtVersion}
+      inline-powershell-script: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repoRoot = (Get-Location).Path
+        $qtVer = $env:QT_VERSION
+        $depsRoot = Join-Path $repoRoot '.shunter\deps'
+        $qtRoot = Join-Path $depsRoot 'Qt'
+        $qmake = Join-Path $qtRoot "$qtVer\msvc2019_64\bin\qmake.exe"
+        if (Test-Path $qmake) {
+          Write-Host "Qt $qtVer is already installed at $qtRoot"
+          exit 0
+        }
+        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+          throw "python was not found on PATH. Install Python 3 before running this flow."
+        }
+        $venvDir = Join-Path $repoRoot '.shunter\venv'
+        $aqtExe = Join-Path $venvDir 'Scripts\aqt.exe'
+        if (-not (Test-Path $aqtExe)) {
+          Write-Host "Creating local Python venv for aqtinstall at $venvDir..."
+          python -m venv $venvDir
+          & (Join-Path $venvDir 'Scripts\python.exe') -m pip install --upgrade pip aqtinstall
+        }
+        New-Item -ItemType Directory -Force $qtRoot | Out-Null
+        Write-Host "Installing Qt $qtVer (win64_msvc2019_64) into $qtRoot..."
+        & $aqtExe install-qt windows desktop $qtVer win64_msvc2019_64 -O $qtRoot
+        Write-Host "Installed Qt $qtVer to $qtRoot"
+- id: check-dev-env
+  name: Check local dev environment
+  section: Local Development
+  description: Inspect whether build tools and local Windows dependencies (Visual Studio, CMake, Ninja, Python, ICU, OpenSSL, Qt) are available.
+  working-directory: ${FlowbookDir}
+  tasks:
+  - id: label-check-platform
+    type: comment
+    name: Check build tools for the current OS
+    properties:
+      comment: Check build tools for the current OS
+  - id: if-check-windows
+    type: if
+    properties:
+      mode: Compare
+      left: ${CurrentPlatform}
+      operator: Equals
+      right: Windows
+    children:
+    - id: label-check-windows-tools
+      type: comment
+      name: Check Windows tools and .shunter/deps
+      properties:
+        comment: Check Windows tools and .shunter/deps
+    - id: check-windows-tools
+      type: run-powershell
+      properties:
+        run-inline-powershell-script: true
+        environment:
+          QT_VERSION: ${QtVersion}
+        inline-powershell-script: |
+          $missing = @()
+          foreach ($tool in @('python', 'git', 'cmake', 'ctest', 'ninja')) {
+            $cmd = Get-Command $tool -ErrorAction SilentlyContinue
+            if ($cmd) {
+              Write-Host "[OK]      $tool -> $($cmd.Source)"
+            } else {
+              Write-Host "[INFO]    $tool (not on PATH; VS bundled tools are used automatically by Local Windows build)"
+            }
+          }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+            if ($vsPath) {
+              Write-Host "[OK]      Visual Studio C++ -> $vsPath"
+            } else {
+              Write-Host "[MISSING] Visual Studio C++ x64 build tools"
+              $missing += 'Visual Studio C++'
+            }
+          } else {
+            Write-Host "[MISSING] vswhere.exe (Visual Studio not found)"
+            $missing += 'Visual Studio'
+          }
+          $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
+          $qtVer = $env:QT_VERSION
+          foreach ($dep in @(
+            @{ Name = 'Local ICU'; Path = (Join-Path $depsRoot 'ICU\lib\icuuc.lib') },
+            @{ Name = 'Local OpenSSL'; Path = (Join-Path $depsRoot 'OpenSSL\lib\libcrypto.lib') },
+            @{ Name = "Local Qt $qtVer"; Path = (Join-Path $depsRoot "Qt\$qtVer\msvc2019_64\bin\qmake.exe") }
+          )) {
+            if (Test-Path $dep.Path) {
+              Write-Host "[OK]      $($dep.Name) -> $($dep.Path)"
+            } else {
+              Write-Host "[MISSING] $($dep.Name)"
+              $missing += $dep.Name
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host ""
+            Write-Host "Next steps:"
+            Write-Host " 1. Run 'Install local Windows dependencies' to download ICU, OpenSSL, and Qt into .shunter/deps."
+            Write-Host " 2. Run 'Local Windows build and test' to build SQLite, SQLCipher, and DB Browser for SQLite and run CTest."
+          }
+  - id: else-check-linux
+    type: else
+    children:
+    - id: label-check-linux-tools
+      type: comment
+      name: Check Linux build tools
+      properties:
+        comment: Check Linux build tools
+    - id: check-linux-tools
+      type: run-command
+      properties:
+        command: |
+          for tool in cmake ctest ninja g++ qmake pkg-config curl wget; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              printf '[OK]      %s -> %s\n' "$tool" "$(command -v "$tool")"
+            else
+              printf '[MISSING] %s\n' "$tool"
+            fi
+          done
+          echo ""
+          echo "Ubuntu/Debian dependencies:"
+          echo "  sudo apt-get update && sudo apt-get install -y ninja-build ccache libfuse2t64 libicu-dev libqcustomplot-dev libqscintilla2-qt5-dev libqt5svg5 qttools5-dev libssl-dev pkg-config curl wget"
