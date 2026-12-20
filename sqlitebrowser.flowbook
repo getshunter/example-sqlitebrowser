@@ -47,9 +47,6 @@ variables:
     mutable: true
 - group: Runtime
   values:
-  - name: LinuxArch
-    value: ''
-    mutable: true
   - name: QtTranslationsDir
     value: ''
     mutable: true
@@ -236,21 +233,12 @@ flows:
           command: git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher "${FlowbookDir}/.shunter/sqlcipher"
     - id: linux-get-sqlcipher-tag
       type: run-command
-      name: Resolve latest SQLCipher release tag
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         command: git describe --tags --abbrev=0
-    - id: linux-capture-sqlcipher-tag
-      type: set-variable
-      name: Store SQLCipher release tag
-      properties:
-        source: TaskOutput
-        source-task: linux-get-sqlcipher-tag
-        trim: true
-        variable-name: SqlCipherTag
+        captured-output-variable: SqlCipherTag
     - id: linux-checkout-sqlcipher
       type: run-command
-      name: Checkout SQLCipher release tag
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         command: git checkout "${SqlCipherTag}"
@@ -318,57 +306,35 @@ flows:
         destination: ${FlowbookDir}/.shunter/sqlite/download.html
         overwrite: true
     - id: linux-parse-sqlite-tarball
-      type: run-command
-      name: Parse latest sqlite-autoconf tarball path
+      type: extract-text
       properties:
-        working-directory: ${FlowbookDir}/.shunter/sqlite
-        command: awk '/<!--/,/-->/ {print}' download.html | grep 'sqlite-autoconf' | cut -d ',' -f 3
-    - id: linux-capture-sqlite-tarball
-      type: set-variable
-      name: Store SQLite tarball relative URL
-      properties:
-        source: TaskOutput
-        source-task: linux-parse-sqlite-tarball
-        trim: true
-        variable-name: SqliteTarball
+        file-path: ${FlowbookDir}/.shunter/sqlite/download.html
+        pattern: PRODUCT,[^,]*,([^,]*sqlite-autoconf-[^,]*),[^,]*,([0-9a-fA-F]+)
+        capture-group: 1
+        match-index: 0
+        output-variable: SqliteTarball
     - id: linux-parse-sqlite-sha3
-      type: run-command
-      name: Parse expected SQLite SHA3-256 checksum
+      type: extract-text
       properties:
-        working-directory: ${FlowbookDir}/.shunter/sqlite
-        command: awk '/<!--/,/-->/ {print}' download.html | grep 'sqlite-autoconf' | cut -d ',' -f 5
-    - id: linux-capture-sqlite-sha3
-      type: set-variable
-      name: Store expected SQLite SHA3-256
-      properties:
-        source: TaskOutput
-        source-task: linux-parse-sqlite-sha3
-        trim: true
-        variable-name: SqliteSha3
+        file-path: ${FlowbookDir}/.shunter/sqlite/download.html
+        pattern: PRODUCT,[^,]*,([^,]*sqlite-autoconf-[^,]*),[^,]*,([0-9a-fA-F]+)
+        capture-group: 2
+        match-index: 0
+        output-variable: SqliteSha3
     - id: linux-download-sqlite
       type: download-file
-      name: Download SQLite autoconf tarball
       properties:
         url: https://sqlite.org/${SqliteTarball}
         destination: ${FlowbookDir}/.shunter/sqlite/sqlite.tar.gz
         overwrite: true
     - id: linux-hash-sqlite
       type: run-command
-      name: Compute SHA3-256 of downloaded SQLite tarball
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlite
         command: openssl dgst -sha3-256 sqlite.tar.gz | cut -d ' ' -f 2
-    - id: linux-capture-sqlite-sha3-actual
-      type: set-variable
-      name: Store computed SHA3-256
-      properties:
-        source: TaskOutput
-        source-task: linux-hash-sqlite
-        trim: true
-        variable-name: SqliteSha3Actual
+        captured-output-variable: SqliteSha3Actual
     - id: linux-verify-sqlite-sha3
       type: fail-if
-      name: Fail on SQLite SHA3-256 mismatch
       properties:
         mode: Compare
         left: ${SqliteSha3Actual}
@@ -377,7 +343,6 @@ flows:
         message: 'SQLite tarball SHA3-256 checksum mismatch (expected ${SqliteSha3}, got ${SqliteSha3Actual}).'
     - id: linux-extract-sqlite
       type: extract-archive
-      name: Extract SQLite autoconf tarball
       properties:
         archive-path: ${FlowbookDir}/.shunter/sqlite/sqlite.tar.gz
         destination: ${FlowbookDir}/.shunter/sqlite/src
@@ -385,18 +350,10 @@ flows:
         overwrite: true
     - id: linux-find-sqlite-src
       type: run-command
-      name: Locate extracted sqlite-autoconf source directory
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlite/src
         command: ls -d "${FlowbookDir}/.shunter/sqlite/src"/sqlite-autoconf-*
-    - id: linux-capture-sqlite-src
-      type: set-variable
-      name: Store SQLite source directory path
-      properties:
-        source: TaskOutput
-        source-task: linux-find-sqlite-src
-        trim: true
-        variable-name: SqliteSourceDir
+        captured-output-variable: SqliteSourceDir
     - id: linux-configure-sqlite
       type: run-command
       name: Configure SQLite with ICU and FTS extensions
@@ -454,20 +411,11 @@ flows:
         comment: Configure CMake with static SQLite and ICU
     - id: linux-get-icu-libs
       type: run-command
-      name: Query ICU linker flags via pkg-config
       properties:
         command: pkg-config --libs icu-i18n
-    - id: linux-capture-icu-libs
-      type: set-variable
-      name: Store ICU linker flags
-      properties:
-        source: TaskOutput
-        source-task: linux-get-icu-libs
-        trim: true
-        variable-name: IcuLibs
+        captured-output-variable: IcuLibs
     - id: configure-linux-sqlite
       type: run-command
-      name: Configure CMake for Linux SQLite
       properties:
         command: ${CMake} -G Ninja -S . -B appbuild "-DCMAKE_CXX_STANDARD_LIBRARIES=${IcuLibs}" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
   - id: spacer-before-linux-compile
@@ -512,48 +460,19 @@ flows:
   tasks:
   - id: label-linux-package-meta
     type: comment
-    name: Resolve host architecture, commit SHA, and Qt translations path
+    name: Resolve commit SHA and Qt translations path
     properties:
-      comment: Resolve host architecture, commit SHA, and Qt translations path
-  - id: linux-get-arch
-    type: run-command
-    name: Read Linux CPU architecture
-    properties:
-      command: uname -m
-  - id: linux-capture-arch
-    type: set-variable
-    name: Store Linux CPU architecture
-    properties:
-      source: TaskOutput
-      source-task: linux-get-arch
-      trim: true
-      variable-name: LinuxArch
+      comment: Resolve commit SHA and Qt translations path
   - id: linux-get-short-sha
     type: run-command
-    name: Read short Git SHA
     properties:
       command: git rev-parse --short HEAD
-  - id: linux-capture-short-sha
-    type: set-variable
-    name: Store short Git SHA
-    properties:
-      source: TaskOutput
-      source-task: linux-get-short-sha
-      trim: true
-      variable-name: ShortSha
+      captured-output-variable: ShortSha
   - id: linux-get-qt-translations
     type: run-command
-    name: Query Qt translations directory
     properties:
       command: qmake -query QT_INSTALL_TRANSLATIONS
-  - id: linux-capture-qt-translations
-    type: set-variable
-    name: Store Qt translations directory
-    properties:
-      source: TaskOutput
-      source-task: linux-get-qt-translations
-      trim: true
-      variable-name: QtTranslationsDir
+      captured-output-variable: QtTranslationsDir
   - id: spacer-before-linuxdeploy-download
     type: comment
     properties:
@@ -565,23 +484,20 @@ flows:
       comment: Download linuxdeploy and Qt plugin AppImages
   - id: linux-download-linuxdeploy
     type: download-file
-    name: Download linuxdeploy AppImage
     properties:
-      url: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${LinuxArch}.AppImage
-      destination: ${FlowbookDir}/linuxdeploy-${LinuxArch}.AppImage
+      url: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${CurrentArchitecture}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-${CurrentArchitecture}.AppImage
       overwrite: true
   - id: linux-download-linuxdeploy-qt
     type: download-file
-    name: Download linuxdeploy-plugin-qt AppImage
     properties:
-      url: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-${LinuxArch}.AppImage
-      destination: ${FlowbookDir}/linuxdeploy-plugin-qt-${LinuxArch}.AppImage
+      url: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage
       overwrite: true
   - id: linux-chmod-linuxdeploy
     type: run-command
-    name: Mark linuxdeploy AppImages executable
     properties:
-      command: chmod a+x "linuxdeploy-${LinuxArch}.AppImage" "linuxdeploy-plugin-qt-${LinuxArch}.AppImage"
+      command: chmod a+x "linuxdeploy-${CurrentArchitecture}.AppImage" "linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage"
   - id: spacer-before-build-appimage
     type: comment
     properties:
@@ -593,18 +509,16 @@ flows:
       comment: Collect Qt translations and build AppImage
   - id: linux-collect-qt-translations
     type: run-command
-    name: Collect Qt translation files into appdir/usr/translations
     properties:
       command: python3 tools/collect_qt_translations.py --qt-translations "${QtTranslationsDir}" --copy-to appdir/usr/translations
   - id: linux-run-linuxdeploy
     type: run-command
-    name: Build AppImage via linuxdeploy
     properties:
       environment:
         VERSION: dev-${ShortSha}
         APPIMAGE_EXTRACT_AND_RUN: '1'
         LD_LIBRARY_PATH: /usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$env{LD_LIBRARY_PATH}
-      command: ./linuxdeploy-${LinuxArch}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+      command: ./linuxdeploy-${CurrentArchitecture}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
   - id: linux-normalize-appimage-name
     type: run-command
     name: Normalize underscores to dots in AppImage filename
@@ -741,18 +655,10 @@ flows:
       allow-delete-unversioned-files-in-repo: true
   - id: win-download-sqlite
     type: run-command
-    name: Download latest SQLite amalgamation archive
     properties:
       working-directory: ${FlowbookDir}/tools/windows
       command: python download_latest_sqlite.py
-  - id: win-capture-sqlite-archive
-    type: set-variable
-    name: Store SQLite archive filename
-    properties:
-      source: TaskOutput
-      source-task: win-download-sqlite
-      trim: true
-      variable-name: SqliteArchive
+      captured-output-variable: SqliteArchive
   - id: win-extract-sqlite
     type: extract-archive
     name: Extract SQLite amalgamation archive
@@ -844,21 +750,12 @@ flows:
         command: git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher "${DepsRoot}\SQLCipher"
   - id: win-get-sqlcipher-tag
     type: run-command
-    name: Resolve latest SQLCipher release tag
     properties:
       working-directory: ${DepsRoot}/SQLCipher
       command: git describe --tags --abbrev=0
-  - id: win-capture-sqlcipher-tag
-    type: set-variable
-    name: Store SQLCipher release tag
-    properties:
-      source: TaskOutput
-      source-task: win-get-sqlcipher-tag
-      trim: true
-      variable-name: SqlCipherTag
+      captured-output-variable: SqlCipherTag
   - id: win-checkout-sqlcipher
     type: run-command
-    name: Checkout SQLCipher release tag
     properties:
       working-directory: ${DepsRoot}/SQLCipher
       command: git checkout "${SqlCipherTag}"
@@ -989,17 +886,9 @@ flows:
       comment: Resolve short Git commit SHA for package filenames
   - id: win-get-short-sha
     type: run-command
-    name: Read short Git SHA
     properties:
       command: git rev-parse --short HEAD
-  - id: win-capture-short-sha
-    type: set-variable
-    name: Store short Git SHA
-    properties:
-      source: TaskOutput
-      source-task: win-get-short-sha
-      trim: true
-      variable-name: ShortSha
+      captured-output-variable: ShortSha
   - id: spacer-before-win-sqlean
     type: comment
     properties:
@@ -1063,9 +952,9 @@ flows:
       comment: Locate Visual C++ runtime DLLs for app-local bundling
   - id: win-find-vcredist
     type: run-powershell
-    name: Locate newest Microsoft.VC*.CRT directory
     properties:
       run-inline-powershell-script: true
+      captured-output-variable: VCRedistPath
       environment:
         ARCH: ${Arch}
       inline-powershell-script: |
@@ -1074,14 +963,6 @@ flows:
         $crt = Get-ChildItem (Join-Path $env:VCToolsRedistDir $env:ARCH) -Directory -Filter "Microsoft.VC*.CRT" | Sort-Object Name | Select-Object -Last 1
         if (-not $crt) { throw "Could not locate Microsoft.VC*.CRT for '$env:ARCH' under '$env:VCToolsRedistDir'." }
         Write-Output $crt.FullName
-  - id: win-capture-vcredist
-    type: set-variable
-    name: Store VCRedistPath
-    properties:
-      source: TaskOutput
-      source-task: win-find-vcredist
-      trim: true
-      variable-name: VCRedistPath
   - id: spacer-before-win-create-msi
     type: comment
     properties:
@@ -1497,36 +1378,6 @@ flows:
       tool: git
       version-arguments: --version
       on-failure: ContinueAndFail
-  - id: spacer-before-find-cmake
-    type: comment
-    properties:
-      comment: ''
-  - id: label-find-cmake
-    type: comment
-    name: Locate CMake and check its version
-    properties:
-      comment: Locate CMake and check its version
-  - id: find-cmake
-    type: find-tool
-    properties:
-      tool: ${CMake}
-      version-arguments: --version
-      on-failure: ContinueAndFail
-  - id: spacer-before-find-ninja
-    type: comment
-    properties:
-      comment: ''
-  - id: label-find-ninja
-    type: comment
-    name: Locate Ninja and check its version
-    properties:
-      comment: Locate Ninja and check its version
-  - id: find-ninja
-    type: find-tool
-    properties:
-      tool: ninja
-      version-arguments: --version
-      on-failure: ContinueAndFail
   - id: spacer-before-check-platform
     type: comment
     properties:
@@ -1630,3 +1481,33 @@ flows:
         tool: pkg-config
         version-arguments: --version
         on-failure: ContinueAndFail
+  - id: spacer-before-find-cmake
+    type: comment
+    properties:
+      comment: ''
+  - id: label-find-cmake
+    type: comment
+    name: Locate CMake and check its version
+    properties:
+      comment: Locate CMake and check its version
+  - id: find-cmake
+    type: find-tool
+    properties:
+      tool: ${CMake}
+      version-arguments: --version
+      on-failure: ContinueAndFail
+  - id: spacer-before-find-ninja
+    type: comment
+    properties:
+      comment: ''
+  - id: label-find-ninja
+    type: comment
+    name: Locate Ninja and check its version
+    properties:
+      comment: Locate Ninja and check its version
+  - id: find-ninja
+    type: find-tool
+    properties:
+      tool: ninja
+      version-arguments: --version
+      on-failure: ContinueAndFail
