@@ -789,7 +789,7 @@ flows:
     type: publish-artifact
     name: Publish Windows MSI installer artifact
     properties:
-      name: Windows ${Arch} MSI installer
+      name: windows-${Arch}-msi
       source: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi
       required: true
   - id: spacer-before-win-validate-msi
@@ -847,7 +847,7 @@ flows:
     type: publish-artifact
     name: Publish portable Windows ZIP artifact
     properties:
-      name: Windows ${Arch} portable ZIP
+      name: windows-${Arch}-zip
       source: ${FlowbookDir}/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.zip
       required: true
 - id: local-windows
