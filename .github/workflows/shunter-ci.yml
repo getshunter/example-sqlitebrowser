@@ -29,16 +29,23 @@ jobs:
           sudo apt-get install -y ninja-build ccache libfuse2t64 libicu-dev libqcustomplot-dev libqscintilla2-qt5-dev libqt5svg5 qttools5-dev libssl-dev pkg-config curl wget
 
       - name: Run DB Browser for SQLite Flowbook
+        id: shunter
         uses: getshunter/shunter-action@v1
         with:
-          version: '0.9.0.1461'
+          version: '0.9.0.1466'
           file: sqlitebrowser.flowbook
           flow: main
           artifact-name: sqlitebrowser-linux-${{ matrix.bundle }}.html
+          test-report-name: Linux (${{ matrix.bundle }}) — Tests
           variables: |
             Os=linux
             Bundle=${{ matrix.bundle }}
             PackageAppImage=true
+
+      - name: Shunter HTML report
+        if: always() && steps.shunter.outputs.report-url != ''
+        shell: bash
+        run: echo "Open Shunter HTML report: ${{ steps.shunter.outputs.report-url }}"
 
   windows:
     name: Windows x64 (SQLite + SQLCipher)
@@ -100,12 +107,19 @@ jobs:
           "C:\dev\ICU\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Run DB Browser for SQLite Flowbook
+        id: shunter
         uses: getshunter/shunter-action@v1
         with:
-          version: '0.9.0.1461'
+          version: '0.9.0.1466'
           file: sqlitebrowser.flowbook
           flow: main
           artifact-name: sqlitebrowser-windows-x64.html
+          test-report-name: Windows x64 — Tests
           variables: |
             Os=windows
             QtMajor=Qt5
+
+      - name: Shunter HTML report
+        if: always() && steps.shunter.outputs.report-url != ''
+        shell: pwsh
+        run: Write-Output "Open Shunter HTML report: ${{ steps.shunter.outputs.report-url }}"
