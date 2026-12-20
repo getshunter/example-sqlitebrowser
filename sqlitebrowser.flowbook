@@ -244,7 +244,6 @@ flows:
         command: git checkout "${SqlCipherTag}"
     - id: linux-configure-sqlcipher
       type: run-command
-      name: Configure SQLCipher with OpenSSL and ICU
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         environment:
@@ -253,19 +252,16 @@ flows:
         command: ./configure --prefix="${FlowbookDir}/.shunter/sqlcipher/prefix" --with-tempstore=yes --enable-load-extension --disable-tcl --with-icu-config=pkg-config
     - id: linux-make-sqlcipher
       type: run-command
-      name: Compile SQLCipher
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         command: make -j"$(nproc)"
     - id: linux-install-sqlcipher
       type: run-command
-      name: Install SQLCipher into prefix
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         command: sudo make install
     - id: linux-copy-sqlcipher-rename
       type: copy-files
-      name: Copy sqlcipher_rename.sh helper
       properties:
         mode: Copy
         from-path: ${FlowbookDir}/tools/linux/sqlcipher_rename.sh
@@ -273,7 +269,6 @@ flows:
         overwrite: true
     - id: linux-run-sqlcipher-rename
       type: run-command
-      name: Run sqlcipher_rename.sh
       properties:
         working-directory: ${FlowbookDir}/.shunter/sqlcipher
         command: chmod +x sqlcipher_rename.sh && sudo ./sqlcipher_rename.sh
@@ -287,7 +282,6 @@ flows:
         comment: Download, verify SHA3-256, compile, and install SQLite
     - id: linux-clean-sqlite
       type: delete-directory
-      name: Remove previous SQLite build directory
       properties:
         directory: ${FlowbookDir}/.shunter/sqlite
         delete-tree: true
@@ -295,12 +289,10 @@ flows:
         allow-delete-unversioned-files-in-repo: true
     - id: linux-create-sqlite-dir
       type: create-directory
-      name: Create SQLite staging directory
       properties:
         directory: ${FlowbookDir}/.shunter/sqlite
     - id: linux-fetch-sqlite-index
       type: download-file
-      name: Download sqlite.org release index
       properties:
         url: https://sqlite.org/download.html
         destination: ${FlowbookDir}/.shunter/sqlite/download.html
@@ -356,7 +348,6 @@ flows:
         captured-output-variable: SqliteSourceDir
     - id: linux-configure-sqlite
       type: run-command
-      name: Configure SQLite with ICU and FTS extensions
       properties:
         working-directory: ${SqliteSourceDir}
         environment:
@@ -364,13 +355,11 @@ flows:
         command: ./configure --disable-shared --with-icu-config=pkg-config
     - id: linux-make-sqlite
       type: run-command
-      name: Compile SQLite
       properties:
         working-directory: ${SqliteSourceDir}
         command: make -j"$(nproc)"
     - id: linux-install-sqlite
       type: run-command
-      name: Install SQLite into /usr/local
       properties:
         working-directory: ${SqliteSourceDir}
         command: sudo make install
@@ -452,7 +441,6 @@ flows:
       artifacts:
       - path: ${FlowbookDir}/.shunter/junit/linux-${Bundle}.xml
         type: junit
-        name: Linux ${Bundle} CTest suite
 - id: linux-package
   name: Package Linux AppImage
   description: Bundle Qt translations and build a standalone Linux AppImage using linuxdeploy.
@@ -519,9 +507,17 @@ flows:
         APPIMAGE_EXTRACT_AND_RUN: '1'
         LD_LIBRARY_PATH: /usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$env{LD_LIBRARY_PATH}
       command: ./linuxdeploy-${CurrentArchitecture}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+  - id: spacer-before-linux-normalize-appimage
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linux-normalize-appimage
+    type: comment
+    name: Normalize underscores to dots in AppImage filename
+    properties:
+      comment: Normalize underscores to dots in AppImage filename
   - id: linux-normalize-appimage-name
     type: run-command
-    name: Normalize underscores to dots in AppImage filename
     properties:
       command: for i in DB_Browser_for_SQLite*.AppImage; do mv "$i" "$(printf '%s' "$i" | tr '_' '.')"; done
   - id: if-linux-rename-sqlcipher-appimage
@@ -532,14 +528,17 @@ flows:
       operator: Equals
       right: SQLCipher
     children:
+    - id: label-linux-rename-sqlcipher-appimage
+      type: comment
+      name: Rename AppImage for SQLCipher bundle
+      properties:
+        comment: Rename AppImage for SQLCipher bundle
     - id: linux-rename-sqlcipher-appimage
       type: run-command
-      name: Rename AppImage for SQLCipher bundle
       properties:
         command: for f in DB.Browser.for.SQLite*.AppImage; do mv -v "$f" "$(printf '%s' "$f" | sed 's/SQLite/SQLCipher/')"; done
   - id: linux-publish-appimage
     type: publish-artifact
-    name: Publish Linux AppImage artifact
     properties:
       name: linux-${Bundle}-appimage
       source: ${FlowbookDir}/DB.Browser.for.*.AppImage
@@ -634,12 +633,10 @@ flows:
       comment: Download, extract, and compile sqlite3.dll with ICU
   - id: win-create-deps-root
     type: create-directory
-    name: Ensure Windows dependency root exists
     properties:
       directory: ${DepsRoot}
   - id: win-clean-sqlite
     type: delete-directory
-    name: Remove previous SQLite build directory
     properties:
       directory: ${DepsRoot}/SQLite
       delete-tree: true
@@ -647,7 +644,6 @@ flows:
       allow-delete-unversioned-files-in-repo: true
   - id: win-clean-sqlite-extract
     type: delete-directory
-    name: Remove previous SQLite extraction staging directory
     properties:
       directory: ${DepsRoot}/_sqlite_extract
       delete-tree: true
@@ -661,7 +657,6 @@ flows:
       captured-output-variable: SqliteArchive
   - id: win-extract-sqlite
     type: extract-archive
-    name: Extract SQLite amalgamation archive
     properties:
       archive-path: ${FlowbookDir}/tools/windows/${SqliteArchive}
       destination: ${DepsRoot}/_sqlite_extract
@@ -669,7 +664,6 @@ flows:
       overwrite: true
   - id: win-stage-sqlite-sources
     type: copy-files
-    name: Copy SQLite amalgamation files into SQLite directory
     properties:
       mode: Copy
       from-path: ${DepsRoot}/_sqlite_extract/sqlite-amalgamation-*/*
@@ -678,7 +672,6 @@ flows:
       preserve-structure: false
   - id: win-cleanup-sqlite-extract
     type: delete-directory
-    name: Remove SQLite extraction staging directory
     properties:
       directory: ${DepsRoot}/_sqlite_extract
       delete-tree: true
@@ -686,13 +679,11 @@ flows:
       allow-delete-unversioned-files-in-repo: true
   - id: win-cleanup-sqlite-archive
     type: delete-files
-    name: Remove downloaded SQLite archive
     properties:
       pattern: ${FlowbookDir}/tools/windows/${SqliteArchive}
       fail-if-no-match: false
   - id: win-compile-sqlite
     type: run-command
-    name: Compile sqlite3.dll with ICU support
     properties:
       working-directory: ${DepsRoot}/SQLite
       command: cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 -DSQLITE_API=__declspec(dllexport) "-I${DepsRoot}\ICU\include" -link -dll -out:sqlite3.dll "/LIBPATH:${DepsRoot}\ICU\lib" icuuc.lib icuin.lib
@@ -707,7 +698,6 @@ flows:
       comment: Build formats SQLite extension
   - id: win-copy-formats
     type: copy-files
-    name: Copy formats extension sources into SQLite directory
     properties:
       mode: Copy
       from-path: ${FlowbookDir}/src/extensions/extension-formats.*
@@ -716,7 +706,6 @@ flows:
       preserve-structure: false
   - id: win-compile-formats
     type: run-command
-    name: Compile formats.dll
     properties:
       working-directory: ${DepsRoot}/SQLite
       command: cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
@@ -761,26 +750,31 @@ flows:
       command: git checkout "${SqlCipherTag}"
   - id: win-compile-sqlcipher
     type: run-command
-    name: Build sqlcipher.dll via nmake
     properties:
       working-directory: ${DepsRoot}/SQLCipher
       command: nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 "ICUDIR=${DepsRoot}\ICU" SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=${OpenSslLibDir}\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I${OpenSslArchIncludeDir}"
   - id: win-create-sqlcipher-header-dir
     type: create-directory
-    name: Create sqlcipher include directory
     properties:
       directory: ${DepsRoot}/SQLCipher/sqlcipher
   - id: win-copy-sqlcipher-header
     type: copy-files
-    name: Copy sqlite3.h into sqlcipher include directory
     properties:
       mode: Copy
       from-path: ${DepsRoot}/SQLCipher/sqlite3.h
       to-path: ${DepsRoot}/SQLCipher/sqlcipher
       overwrite: true
+  - id: spacer-before-win-rename-sqlcipher-version
+    type: comment
+    properties:
+      comment: ''
+  - id: label-win-rename-sqlcipher-version
+    type: comment
+    name: Rename VERSION to VERSION.txt to avoid MSVC C2059
+    properties:
+      comment: Rename VERSION to VERSION.txt to avoid MSVC C2059
   - id: win-rename-sqlcipher-version
     type: run-command
-    name: Rename VERSION to VERSION.txt to avoid MSVC C2059
     properties:
       working-directory: ${DepsRoot}/SQLCipher
       command: cmd /c move /y VERSION VERSION.txt
@@ -828,7 +822,6 @@ flows:
       artifacts:
       - path: ${FlowbookDir}/.shunter/junit/windows-sqlite.xml
         type: junit
-        name: Windows SQLite CTest suite
 - id: windows-sqlcipher
   name: Windows SQLCipher build and test
   description: Configure, compile, and test the Windows SQLCipher variant.
@@ -873,7 +866,6 @@ flows:
       artifacts:
       - path: ${FlowbookDir}/.shunter/junit/windows-sqlcipher.xml
         type: junit
-        name: Windows SQLCipher CTest suite
 - id: windows-package
   name: Package Windows MSI and ZIP
   description: Bundle SQLite, SQLCipher, Qt, OpenSSL, ICU, VC++ CRT, and SQLean into a validated WiX MSI installer and portable ZIP archive.
@@ -900,7 +892,6 @@ flows:
       comment: Download and extract SQLean SQLite extension
   - id: win-clean-sqlean-dir
     type: delete-directory
-    name: Remove previous sqlean directory
     properties:
       directory: ${FlowbookDir}/sqlean
       delete-tree: true
@@ -908,7 +899,6 @@ flows:
       allow-delete-unversioned-files-in-repo: true
   - id: win-clean-sqlean-zip
     type: delete-files
-    name: Remove previous sqlean archive
     properties:
       pattern: ${FlowbookDir}/sqlean-win-*.zip
       fail-if-no-match: false
@@ -922,7 +912,6 @@ flows:
     children:
     - id: win-download-sqlean-x86
       type: run-command
-      name: Download SQLean 0.27.4 for x86
       properties:
         command: gh release download 0.27.4 --pattern "sqlean-win-x86.zip" --repo "nalgeon/sqlean"
   - id: else-win-sqlean-latest
@@ -930,12 +919,10 @@ flows:
     children:
     - id: win-download-sqlean-latest
       type: run-command
-      name: Download latest SQLean release for ${Arch}
       properties:
         command: gh release download --pattern "sqlean-win-${Arch}.zip" --repo "nalgeon/sqlean"
   - id: win-extract-sqlean
     type: extract-archive
-    name: Extract SQLean extension
     properties:
       archive-path: ${FlowbookDir}/sqlean-win-${Arch}.zip
       destination: ${FlowbookDir}/sqlean
@@ -974,13 +961,11 @@ flows:
       comment: Build and publish WiX MSI installer
   - id: win-clean-msi
     type: delete-files
-    name: Remove previous MSI files
     properties:
       pattern: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-*.msi
       fail-if-no-match: false
   - id: win-build-msi
     type: run-command
-    name: Run WiX installer build.cmd
     properties:
       working-directory: ${FlowbookDir}/installer/windows
       command: cmd /c build.cmd ${Arch}
@@ -995,7 +980,6 @@ flows:
         SQLitePath: ${DepsRoot}\SQLite
   - id: win-rename-msi
     type: copy-files
-    name: Rename MSI with commit SHA
     properties:
       mode: Move
       from-path: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-${Arch}.msi
@@ -1003,7 +987,6 @@ flows:
       overwrite: true
   - id: win-publish-msi
     type: publish-artifact
-    name: Publish Windows MSI installer artifact
     properties:
       name: windows-${Arch}-msi
       source: ${FlowbookDir}/installer/windows/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi
@@ -1019,7 +1002,6 @@ flows:
       comment: Validate MSI installer with WiX smoke.exe ICE checks
   - id: win-validate-msi
     type: run-command
-    name: Run WiX smoke.exe ICE validation
     properties:
       command: '"$env{WIX}\bin\smoke.exe" -nologo -sice:ICE38 -sice:ICE43 -sice:ICE57 -sice:ICE61 "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi"'
   - id: spacer-before-win-create-zip
@@ -1033,7 +1015,6 @@ flows:
       comment: Extract MSI and build portable Windows ZIP archive
   - id: win-clean-zip-staging
     type: delete-directory
-    name: Remove previous MSI extraction staging directory
     properties:
       directory: ${FlowbookDir}/target
       delete-tree: true
@@ -1041,18 +1022,15 @@ flows:
       allow-delete-unversioned-files-in-repo: true
   - id: win-clean-zip
     type: delete-files
-    name: Remove previous portable ZIP archives
     properties:
       pattern: ${FlowbookDir}/DB.Browser.for.SQLite-*.zip
       fail-if-no-match: false
   - id: win-extract-msi-admin
     type: run-command
-    name: Extract MSI contents via msiexec administrative install
     properties:
       command: msiexec.exe /a "${FlowbookDir}\installer\windows\DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.msi" /q TARGETDIR="${FlowbookDir}\target"
   - id: win-create-zip
     type: create-archive
-    name: Package portable ZIP archive
     properties:
       source: ${FlowbookDir}/target/DB Browser for SQLite/**
       base-directory: ${FlowbookDir}/target/DB Browser for SQLite
@@ -1061,7 +1039,6 @@ flows:
       overwrite: true
   - id: win-publish-zip
     type: publish-artifact
-    name: Publish portable Windows ZIP artifact
     properties:
       name: windows-${Arch}-zip
       source: ${FlowbookDir}/DB.Browser.for.SQLite-dev-${ShortSha}-win-${Arch}.zip
@@ -1171,26 +1148,27 @@ flows:
     children:
     - id: create-icu-downloads-dir
       type: create-directory
-      name: Create local downloads directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/_downloads
     - id: download-icu-archive
       type: download-file
-      name: Download ICU ${IcuVersion} Win64 archive
       properties:
         url: https://github.com/unicode-org/icu/releases/download/release-${IcuVersion}/icu4c-${IcuVersion}-Win64-MSVC2022.zip
         destination: ${FlowbookDir}/.shunter/deps/_downloads/icu4c-${IcuVersion}-Win64-MSVC2022.zip
         overwrite: true
     - id: download-icu-sha512
       type: download-file
-      name: Download ICU ${IcuVersion} SHASUM512.txt
       properties:
         url: https://github.com/unicode-org/icu/releases/download/release-${IcuVersion}/SHASUM512.txt
         destination: ${FlowbookDir}/.shunter/deps/_downloads/SHASUM512.txt
         overwrite: true
+    - id: label-verify-icu-sha512
+      type: comment
+      name: Verify ICU archive SHA-512 checksum
+      properties:
+        comment: Verify ICU archive SHA-512 checksum
     - id: verify-icu-sha512
       type: run-powershell
-      name: Verify ICU archive SHA-512 checksum
       properties:
         run-inline-powershell-script: true
         environment:
@@ -1204,7 +1182,6 @@ flows:
           if (-not $expected -or $actual -ne $expected) { throw "ICU archive SHA-512 mismatch (expected $expected, got $actual)." }
     - id: clean-local-icu
       type: delete-directory
-      name: Remove previous local ICU directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/ICU
         delete-tree: true
@@ -1212,15 +1189,22 @@ flows:
         allow-delete-unversioned-files-in-repo: true
     - id: extract-local-icu
       type: extract-archive
-      name: Extract ICU archive into .shunter/deps/ICU
       properties:
         archive-path: ${FlowbookDir}/.shunter/deps/_downloads/icu4c-${IcuVersion}-Win64-MSVC2022.zip
         destination: ${FlowbookDir}/.shunter/deps/ICU
         format: Zip
         overwrite: true
+    - id: spacer-before-normalize-local-icu-dirs
+      type: comment
+      properties:
+        comment: ''
+    - id: label-normalize-local-icu-dirs
+      type: comment
+      name: Normalize ICU bin64/lib64 directory names to bin/lib
+      properties:
+        comment: Normalize ICU bin64/lib64 directory names to bin/lib
     - id: normalize-local-icu-dirs
       type: run-powershell
-      name: Normalize ICU bin64/lib64 directory names to bin/lib
       properties:
         run-inline-powershell-script: true
         inline-powershell-script: |
@@ -1246,12 +1230,10 @@ flows:
     children:
     - id: create-aqt-venv
       type: run-command
-      name: Create local Python virtual environment
       properties:
         command: python -m venv "${FlowbookDir}/.shunter/venv"
     - id: install-aqtinstall
       type: run-command
-      name: Install aqtinstall into local venv
       properties:
         command: '"${FlowbookDir}/.shunter/venv/Scripts/python.exe" -m pip install --upgrade pip aqtinstall'
   - id: spacer-before-install-openssl
@@ -1272,7 +1254,6 @@ flows:
     children:
     - id: clean-openssl-stage
       type: delete-directory
-      name: Remove previous OpenSSL staging directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
         delete-tree: true
@@ -1280,24 +1261,20 @@ flows:
         allow-delete-unversioned-files-in-repo: true
     - id: create-openssl-stage
       type: create-directory
-      name: Create OpenSSL staging directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
     - id: download-openssl-via-aqt
       type: run-command
-      name: Install OpenSSL 3.x Win64 via aqtinstall
       properties:
         command: '"${FlowbookDir}/.shunter/venv/Scripts/aqt.exe" install-tool windows desktop tools_opensslv3_x64 qt.tools.opensslv3.win_x64 -O "${FlowbookDir}/.shunter/deps/_openssl_stage"'
     - id: verify-openssl-stage
       type: check-file-directory
-      name: Verify staged OpenSSL libcrypto.lib exists
       properties:
         path: ${FlowbookDir}/.shunter/deps/_openssl_stage/Tools/OpenSSLv3/Win_x64/lib/libcrypto.lib
         kind: File
         expectation: Exists
     - id: clean-local-openssl
       type: delete-directory
-      name: Remove previous local OpenSSL directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/OpenSSL
         delete-tree: true
@@ -1305,7 +1282,6 @@ flows:
         allow-delete-unversioned-files-in-repo: true
     - id: move-local-openssl
       type: copy-files
-      name: Move staged OpenSSL into .shunter/deps/OpenSSL
       properties:
         mode: Move
         from-path: ${FlowbookDir}/.shunter/deps/_openssl_stage/Tools/OpenSSLv3/Win_x64
@@ -1314,7 +1290,6 @@ flows:
         preserve-structure: true
     - id: cleanup-openssl-stage
       type: delete-directory
-      name: Clean up OpenSSL staging directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
         delete-tree: true
@@ -1338,12 +1313,10 @@ flows:
     children:
     - id: create-local-qt-dir
       type: create-directory
-      name: Create local Qt root directory
       properties:
         directory: ${FlowbookDir}/.shunter/deps/Qt
     - id: download-qt-via-aqt
       type: run-command
-      name: Install Qt ${QtVersion} win64_msvc2019_64 via aqtinstall
       properties:
         command: '"${FlowbookDir}/.shunter/venv/Scripts/aqt.exe" install-qt windows desktop ${QtVersion} win64_msvc2019_64 -O "${FlowbookDir}/.shunter/deps/Qt"'
 - id: check-dev-env
