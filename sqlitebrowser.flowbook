@@ -47,6 +47,9 @@ variables:
     mutable: true
 - group: Runtime
   values:
+  - name: AppImageArchitecture
+    value: ''
+    mutable: true
   - name: QtTranslationsDir
     value: ''
     mutable: true
@@ -448,9 +451,9 @@ flows:
   tasks:
   - id: label-linux-package-meta
     type: comment
-    name: Resolve commit SHA and Qt translations path
+    name: Resolve commit SHA, Qt translations path, and AppImage architecture
     properties:
-      comment: Resolve commit SHA and Qt translations path
+      comment: Resolve commit SHA, Qt translations path, and AppImage architecture
   - id: linux-get-short-sha
     type: run-command
     properties:
@@ -461,6 +464,11 @@ flows:
     properties:
       command: qmake -query QT_INSTALL_TRANSLATIONS
       captured-output-variable: QtTranslationsDir
+  - id: linux-get-appimage-architecture
+    type: run-command
+    properties:
+      command: uname -m
+      captured-output-variable: AppImageArchitecture
   - id: spacer-before-linuxdeploy-download
     type: comment
     properties:
@@ -473,19 +481,19 @@ flows:
   - id: linux-download-linuxdeploy
     type: download-file
     properties:
-      url: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${CurrentArchitecture}.AppImage
-      destination: ${FlowbookDir}/linuxdeploy-${CurrentArchitecture}.AppImage
+      url: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${AppImageArchitecture}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-${AppImageArchitecture}.AppImage
       overwrite: true
   - id: linux-download-linuxdeploy-qt
     type: download-file
     properties:
-      url: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage
-      destination: ${FlowbookDir}/linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage
+      url: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-${AppImageArchitecture}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-plugin-qt-${AppImageArchitecture}.AppImage
       overwrite: true
   - id: linux-chmod-linuxdeploy
     type: run-command
     properties:
-      command: chmod a+x "linuxdeploy-${CurrentArchitecture}.AppImage" "linuxdeploy-plugin-qt-${CurrentArchitecture}.AppImage"
+      command: chmod a+x "linuxdeploy-${AppImageArchitecture}.AppImage" "linuxdeploy-plugin-qt-${AppImageArchitecture}.AppImage"
   - id: spacer-before-build-appimage
     type: comment
     properties:
@@ -506,7 +514,7 @@ flows:
         VERSION: dev-${ShortSha}
         APPIMAGE_EXTRACT_AND_RUN: '1'
         LD_LIBRARY_PATH: /usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$env{LD_LIBRARY_PATH}
-      command: ./linuxdeploy-${CurrentArchitecture}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+      command: ./linuxdeploy-${AppImageArchitecture}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
   - id: spacer-before-linux-normalize-appimage
     type: comment
     properties:
@@ -940,7 +948,7 @@ flows:
   - id: win-find-vcredist
     type: run-powershell
     properties:
-      run-inline-powershell-script: true
+      source: Inline
       captured-output-variable: VCRedistPath
       environment:
         ARCH: ${Arch}
@@ -1170,7 +1178,7 @@ flows:
     - id: verify-icu-sha512
       type: run-powershell
       properties:
-        run-inline-powershell-script: true
+        source: Inline
         environment:
           ICU_VERSION: ${IcuVersion}
         inline-powershell-script: |
@@ -1206,7 +1214,7 @@ flows:
     - id: normalize-local-icu-dirs
       type: run-powershell
       properties:
-        run-inline-powershell-script: true
+        source: Inline
         inline-powershell-script: |
           $ErrorActionPreference = 'Stop'
           $icuDir = Join-Path (Get-Location).Path '.shunter\deps\ICU'
