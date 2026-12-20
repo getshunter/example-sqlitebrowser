@@ -63,6 +63,35 @@ variables:
   - name: VCRedistPath
     value: ''
     mutable: true
+- group: Runtime
+  values:
+  - name: LinuxArch
+    value: ''
+    mutable: true
+  - name: QtTranslationsDir
+    value: ''
+    mutable: true
+  - name: IcuLibs
+    value: ''
+    mutable: true
+  - name: SqlCipherTag
+    value: ''
+    mutable: true
+  - name: SqliteTarball
+    value: ''
+    mutable: true
+  - name: SqliteSha3
+    value: ''
+    mutable: true
+  - name: SqliteSha3Actual
+    value: ''
+    mutable: true
+  - name: SqliteSourceDir
+    value: ''
+    mutable: true
+  - name: SqliteArchive
+    value: ''
+    mutable: true
 flows:
 - id: main
   name: Build and test DB Browser for SQLite
@@ -204,20 +233,74 @@ flows:
       name: Clone, compile, and install SQLCipher
       properties:
         comment: Clone, compile, and install SQLCipher
-    - id: build-sqlcipher
-      type: run-command
+    - id: linux-clean-sqlcipher
+      type: delete-directory
+      name: Remove previous SQLCipher build directory
       properties:
-        command: |
-          rm -rf .shunter/sqlcipher
-          git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher .shunter/sqlcipher
-          cd .shunter/sqlcipher
-          git checkout "$(git describe --tags --abbrev=0)"
-          LDFLAGS="-lcrypto -Wl,-soname,libsqlcipher.so.0" ./configure --prefix="$PWD/prefix" --with-tempstore=yes --enable-load-extension --disable-tcl --with-icu-config=pkg-config CFLAGS="-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLCIPHER_CRYPTO_OPENSSL -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_STAT4 -DSQLITE_HAS_CODEC -DSQLITE_SOUNDEX"
-          make -j"$(nproc)"
-          sudo make install
-          cp "${FlowbookDir}/tools/linux/sqlcipher_rename.sh" .
-          chmod +x sqlcipher_rename.sh
-          sudo ./sqlcipher_rename.sh
+        directory: ${FlowbookDir}/.shunter/sqlcipher
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
+    - id: linux-clone-sqlcipher
+      type: run-command
+      name: Clone SQLCipher repository
+      properties:
+        command: git clone --filter=blob:none https://github.com/sqlcipher/sqlcipher "${FlowbookDir}/.shunter/sqlcipher"
+    - id: linux-get-sqlcipher-tag
+      type: run-command
+      name: Resolve latest SQLCipher release tag
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        command: git describe --tags --abbrev=0
+    - id: linux-capture-sqlcipher-tag
+      type: set-variable
+      name: Store SQLCipher release tag
+      properties:
+        source: TaskOutput
+        source-task: linux-get-sqlcipher-tag
+        trim: true
+        variable-name: SqlCipherTag
+    - id: linux-checkout-sqlcipher
+      type: run-command
+      name: Checkout SQLCipher release tag
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        command: git checkout "${SqlCipherTag}"
+    - id: linux-configure-sqlcipher
+      type: run-command
+      name: Configure SQLCipher with OpenSSL and ICU
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        environment:
+          LDFLAGS: -lcrypto -Wl,-soname,libsqlcipher.so.0
+          CFLAGS: -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLCIPHER_CRYPTO_OPENSSL -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_STAT4 -DSQLITE_HAS_CODEC -DSQLITE_SOUNDEX
+        command: ./configure --prefix="${FlowbookDir}/.shunter/sqlcipher/prefix" --with-tempstore=yes --enable-load-extension --disable-tcl --with-icu-config=pkg-config
+    - id: linux-make-sqlcipher
+      type: run-command
+      name: Compile SQLCipher
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        command: make -j"$(nproc)"
+    - id: linux-install-sqlcipher
+      type: run-command
+      name: Install SQLCipher into prefix
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        command: sudo make install
+    - id: linux-copy-sqlcipher-rename
+      type: copy-files
+      name: Copy sqlcipher_rename.sh helper
+      properties:
+        mode: Copy
+        from-path: ${FlowbookDir}/tools/linux/sqlcipher_rename.sh
+        to-path: ${FlowbookDir}/.shunter/sqlcipher
+        overwrite: true
+    - id: linux-run-sqlcipher-rename
+      type: run-command
+      name: Run sqlcipher_rename.sh
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlcipher
+        command: chmod +x sqlcipher_rename.sh && sudo ./sqlcipher_rename.sh
   - id: else-sqlite
     type: else
     children:
@@ -226,26 +309,126 @@ flows:
       name: Download, verify SHA3-256, compile, and install SQLite
       properties:
         comment: Download, verify SHA3-256, compile, and install SQLite
-    - id: build-sqlite
-      type: run-command
+    - id: linux-clean-sqlite
+      type: delete-directory
+      name: Remove previous SQLite build directory
       properties:
-        command: |
-          rm -rf .shunter/sqlite
-          mkdir -p .shunter/sqlite
-          cd .shunter/sqlite
-          TARBALL=$(curl -s https://sqlite.org/download.html | awk '/<!--/,/-->/ {print}' | grep 'sqlite-autoconf' | cut -d ',' -f 3)
-          SHA3=$(curl -s https://sqlite.org/download.html | awk '/<!--/,/-->/ {print}' | grep 'sqlite-autoconf' | cut -d ',' -f 5)
-          curl -LsS -o sqlite.tar.gz "https://sqlite.org/$TARBALL"
-          VERIFY=$(openssl dgst -sha3-256 sqlite.tar.gz | cut -d ' ' -f 2)
-          if [ "$SHA3" != "$VERIFY" ]; then
-            echo "SQLite tarball checksum mismatch."
-            exit 1
-          fi
-          tar -xzf sqlite.tar.gz
-          cd sqlite-autoconf-*
-          CPPFLAGS="-DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_MAX_VARIABLE_NUMBER=250000 -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1 -DSQLITE_MAX_ATTACHED=125 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_SNAPSHOT=1" ./configure --disable-shared --with-icu-config=pkg-config
-          make -j"$(nproc)"
-          sudo make install
+        directory: ${FlowbookDir}/.shunter/sqlite
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
+    - id: linux-create-sqlite-dir
+      type: create-directory
+      name: Create SQLite staging directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/sqlite
+    - id: linux-fetch-sqlite-index
+      type: download-file
+      name: Download sqlite.org release index
+      properties:
+        url: https://sqlite.org/download.html
+        destination: ${FlowbookDir}/.shunter/sqlite/download.html
+        overwrite: true
+    - id: linux-parse-sqlite-tarball
+      type: run-command
+      name: Parse latest sqlite-autoconf tarball path
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlite
+        command: awk '/<!--/,/-->/ {print}' download.html | grep 'sqlite-autoconf' | cut -d ',' -f 3
+    - id: linux-capture-sqlite-tarball
+      type: set-variable
+      name: Store SQLite tarball relative URL
+      properties:
+        source: TaskOutput
+        source-task: linux-parse-sqlite-tarball
+        trim: true
+        variable-name: SqliteTarball
+    - id: linux-parse-sqlite-sha3
+      type: run-command
+      name: Parse expected SQLite SHA3-256 checksum
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlite
+        command: awk '/<!--/,/-->/ {print}' download.html | grep 'sqlite-autoconf' | cut -d ',' -f 5
+    - id: linux-capture-sqlite-sha3
+      type: set-variable
+      name: Store expected SQLite SHA3-256
+      properties:
+        source: TaskOutput
+        source-task: linux-parse-sqlite-sha3
+        trim: true
+        variable-name: SqliteSha3
+    - id: linux-download-sqlite
+      type: download-file
+      name: Download SQLite autoconf tarball
+      properties:
+        url: https://sqlite.org/${SqliteTarball}
+        destination: ${FlowbookDir}/.shunter/sqlite/sqlite.tar.gz
+        overwrite: true
+    - id: linux-hash-sqlite
+      type: run-command
+      name: Compute SHA3-256 of downloaded SQLite tarball
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlite
+        command: openssl dgst -sha3-256 sqlite.tar.gz | cut -d ' ' -f 2
+    - id: linux-capture-sqlite-sha3-actual
+      type: set-variable
+      name: Store computed SHA3-256
+      properties:
+        source: TaskOutput
+        source-task: linux-hash-sqlite
+        trim: true
+        variable-name: SqliteSha3Actual
+    - id: linux-verify-sqlite-sha3
+      type: fail-if
+      name: Fail on SQLite SHA3-256 mismatch
+      properties:
+        mode: Compare
+        left: ${SqliteSha3Actual}
+        operator: NotEquals
+        right: ${SqliteSha3}
+        message: 'SQLite tarball SHA3-256 checksum mismatch (expected ${SqliteSha3}, got ${SqliteSha3Actual}).'
+    - id: linux-extract-sqlite
+      type: extract-archive
+      name: Extract SQLite autoconf tarball
+      properties:
+        archive-path: ${FlowbookDir}/.shunter/sqlite/sqlite.tar.gz
+        destination: ${FlowbookDir}/.shunter/sqlite/src
+        format: TarGz
+        overwrite: true
+    - id: linux-find-sqlite-src
+      type: run-command
+      name: Locate extracted sqlite-autoconf source directory
+      properties:
+        working-directory: ${FlowbookDir}/.shunter/sqlite/src
+        command: ls -d "${FlowbookDir}/.shunter/sqlite/src"/sqlite-autoconf-*
+    - id: linux-capture-sqlite-src
+      type: set-variable
+      name: Store SQLite source directory path
+      properties:
+        source: TaskOutput
+        source-task: linux-find-sqlite-src
+        trim: true
+        variable-name: SqliteSourceDir
+    - id: linux-configure-sqlite
+      type: run-command
+      name: Configure SQLite with ICU and FTS extensions
+      properties:
+        working-directory: ${SqliteSourceDir}
+        environment:
+          CPPFLAGS: -DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_MAX_VARIABLE_NUMBER=250000 -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1 -DSQLITE_MAX_ATTACHED=125 -DSQLITE_ENABLE_MEMORY_MANAGEMENT=1 -DSQLITE_ENABLE_SNAPSHOT=1
+        command: ./configure --disable-shared --with-icu-config=pkg-config
+    - id: linux-make-sqlite
+      type: run-command
+      name: Compile SQLite
+      properties:
+        working-directory: ${SqliteSourceDir}
+        command: make -j"$(nproc)"
+    - id: linux-install-sqlite
+      type: run-command
+      name: Install SQLite into /usr/local
+      properties:
+        working-directory: ${SqliteSourceDir}
+        command: sudo make install
 - id: linux-build
   name: Build Linux application
   description: Configure CMake with Ninja and install DB Browser for SQLite into appdir/usr.
@@ -281,12 +464,24 @@ flows:
       name: Configure CMake with static SQLite and ICU
       properties:
         comment: Configure CMake with static SQLite and ICU
+    - id: linux-get-icu-libs
+      type: run-command
+      name: Query ICU linker flags via pkg-config
+      properties:
+        command: pkg-config --libs icu-i18n
+    - id: linux-capture-icu-libs
+      type: set-variable
+      name: Store ICU linker flags
+      properties:
+        source: TaskOutput
+        source-task: linux-get-icu-libs
+        trim: true
+        variable-name: IcuLibs
     - id: configure-linux-sqlite
       type: run-command
+      name: Configure CMake for Linux SQLite
       properties:
-        command: |
-          EXTRA_LIBS=$(pkg-config --libs icu-i18n)
-          ${CMake} -G Ninja -S . -B appbuild -DCMAKE_CXX_STANDARD_LIBRARIES="$EXTRA_LIBS" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
+        command: ${CMake} -G Ninja -S . -B appbuild "-DCMAKE_CXX_STANDARD_LIBRARIES=${IcuLibs}" -DCMAKE_BUILD_TYPE=${BuildType} "-DCMAKE_INSTALL_PREFIX=${FlowbookDir}/appdir/usr" -DENABLE_TESTING=ON -DFORCE_INTERNAL_QSCINTILLA=ON -Dsqlcipher=OFF
   - id: spacer-before-linux-compile
     type: comment
     properties:
@@ -327,37 +522,126 @@ flows:
   description: Bundle Qt translations and build a standalone Linux AppImage using linuxdeploy.
   working-directory: ${FlowbookDir}
   tasks:
+  - id: label-linux-package-meta
+    type: comment
+    name: Resolve host architecture, commit SHA, and Qt translations path
+    properties:
+      comment: Resolve host architecture, commit SHA, and Qt translations path
+  - id: linux-get-arch
+    type: run-command
+    name: Read Linux CPU architecture
+    properties:
+      command: uname -m
+  - id: linux-capture-arch
+    type: set-variable
+    name: Store Linux CPU architecture
+    properties:
+      source: TaskOutput
+      source-task: linux-get-arch
+      trim: true
+      variable-name: LinuxArch
+  - id: linux-get-short-sha
+    type: run-command
+    name: Read short Git SHA
+    properties:
+      command: git rev-parse --short HEAD
+  - id: linux-capture-short-sha
+    type: set-variable
+    name: Store short Git SHA
+    properties:
+      source: TaskOutput
+      source-task: linux-get-short-sha
+      trim: true
+      variable-name: ShortSha
+  - id: linux-get-qt-translations
+    type: run-command
+    name: Query Qt translations directory
+    properties:
+      command: qmake -query QT_INSTALL_TRANSLATIONS
+  - id: linux-capture-qt-translations
+    type: set-variable
+    name: Store Qt translations directory
+    properties:
+      source: TaskOutput
+      source-task: linux-get-qt-translations
+      trim: true
+      variable-name: QtTranslationsDir
+  - id: spacer-before-linuxdeploy-download
+    type: comment
+    properties:
+      comment: ''
+  - id: label-linuxdeploy-download
+    type: comment
+    name: Download linuxdeploy and Qt plugin AppImages
+    properties:
+      comment: Download linuxdeploy and Qt plugin AppImages
+  - id: linux-download-linuxdeploy
+    type: download-file
+    name: Download linuxdeploy AppImage
+    properties:
+      url: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${LinuxArch}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-${LinuxArch}.AppImage
+      overwrite: true
+  - id: linux-download-linuxdeploy-qt
+    type: download-file
+    name: Download linuxdeploy-plugin-qt AppImage
+    properties:
+      url: https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-${LinuxArch}.AppImage
+      destination: ${FlowbookDir}/linuxdeploy-plugin-qt-${LinuxArch}.AppImage
+      overwrite: true
+  - id: linux-chmod-linuxdeploy
+    type: run-command
+    name: Mark linuxdeploy AppImages executable
+    properties:
+      command: chmod a+x "linuxdeploy-${LinuxArch}.AppImage" "linuxdeploy-plugin-qt-${LinuxArch}.AppImage"
+  - id: spacer-before-build-appimage
+    type: comment
+    properties:
+      comment: ''
   - id: label-build-appimage
     type: comment
     name: Collect Qt translations and build AppImage
     properties:
       comment: Collect Qt translations and build AppImage
-  - id: build-appimage
+  - id: linux-collect-qt-translations
     type: run-command
+    name: Collect Qt translation files into appdir/usr/translations
     properties:
-      command: |
-        wget -c -nv "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$(uname -m).AppImage"
-        wget -c -nv "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-$(uname -m).AppImage"
-        chmod a+x "linuxdeploy-$(uname -m).AppImage" "linuxdeploy-plugin-qt-$(uname -m).AppImage"
-        export VERSION="dev-$(git rev-parse --short HEAD)"
-        export APPIMAGE_EXTRACT_AND_RUN=1
-        QT_TRANSLATIONS=$(qmake -query QT_INSTALL_TRANSLATIONS)
-        python3 tools/collect_qt_translations.py --qt-translations "$QT_TRANSLATIONS" --copy-to appdir/usr/translations
-        LD_LIBRARY_PATH="/usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$${LD_LIBRARY_PATH:-}" "./linuxdeploy-$(uname -m).AppImage" --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
-        for i in DB_Browser_for_SQLite*; do
-          new_name=$(printf '%s' "$i" | tr '_' '.')
-          mv "$i" "$new_name"
-        done
-        if [ "${Bundle}" = "SQLCipher" ]; then
-          for FILE in DB.Browser.for.SQLite*.AppImage; do
-            new_file=$(printf '%s' "$FILE" | sed 's/SQLite/SQLCipher/')
-            mv -v "$FILE" "$new_file"
-          done
-        fi
-      artifacts:
-      - path: ${FlowbookDir}/DB.Browser.for.*.AppImage
-        type: file
-        name: Linux ${Bundle} AppImage
+      command: python3 tools/collect_qt_translations.py --qt-translations "${QtTranslationsDir}" --copy-to appdir/usr/translations
+  - id: linux-run-linuxdeploy
+    type: run-command
+    name: Build AppImage via linuxdeploy
+    properties:
+      environment:
+        VERSION: dev-${ShortSha}
+        APPIMAGE_EXTRACT_AND_RUN: '1'
+        LD_LIBRARY_PATH: /usr/local/lib:${FlowbookDir}/.shunter/sqlcipher/prefix/lib:$env{LD_LIBRARY_PATH}
+      command: ./linuxdeploy-${LinuxArch}.AppImage --appdir=appdir --desktop-file=appdir/usr/share/applications/sqlitebrowser.desktop --plugin qt --output appimage
+  - id: linux-normalize-appimage-name
+    type: run-command
+    name: Normalize underscores to dots in AppImage filename
+    properties:
+      command: for i in DB_Browser_for_SQLite*.AppImage; do mv "$i" "$(printf '%s' "$i" | tr '_' '.')"; done
+  - id: if-linux-rename-sqlcipher-appimage
+    type: if
+    properties:
+      mode: Compare
+      left: ${Bundle}
+      operator: Equals
+      right: SQLCipher
+    children:
+    - id: linux-rename-sqlcipher-appimage
+      type: run-command
+      name: Rename AppImage for SQLCipher bundle
+      properties:
+        command: for f in DB.Browser.for.SQLite*.AppImage; do mv -v "$f" "$(printf '%s' "$f" | sed 's/SQLite/SQLCipher/')"; done
+  - id: linux-publish-appimage
+    type: publish-artifact
+    name: Publish Linux AppImage artifact
+    properties:
+      name: linux-${Bundle}-appimage
+      source: ${FlowbookDir}/DB.Browser.for.*.AppImage
+      required: true
 - id: windows-ci
   name: Windows CI pipeline
   description: Build SQLite, formats extension, and SQLCipher on Windows, then build and test both SQLite and SQLCipher variants.
@@ -443,40 +727,81 @@ flows:
       comment: ''
   - id: label-win-sqlite
     type: comment
-    name: Download and compile sqlite3.dll with ICU
+    name: Download, extract, and compile sqlite3.dll with ICU
     properties:
-      comment: Download and compile sqlite3.dll with ICU
-  - id: win-build-sqlite
-    type: run-powershell
+      comment: Download, extract, and compile sqlite3.dll with ICU
+  - id: win-create-deps-root
+    type: create-directory
+    name: Ensure Windows dependency root exists
     properties:
-      run-inline-powershell-script: true
-      environment:
-        DEPS_ROOT: ${DepsRoot}
-        VS_DEV_CMD: ${VsDevCmd}
-        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
-          foreach ($line in $vsEnv) {
-            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
-          }
-        }
-        $repoRoot = (Get-Location).Path
-        $depsRoot = $env:DEPS_ROOT
-        $sqliteDir = Join-Path $depsRoot 'SQLite'
-        $icuDir = Join-Path $depsRoot 'ICU'
-        New-Item -ItemType Directory -Force $depsRoot | Out-Null
-        Set-Location "$repoRoot\tools\windows"
-        $SQLiteArchiveFileName = (python download_latest_sqlite.py).Trim()
-        if (Test-Path $sqliteDir) { Remove-Item -Recurse -Force $sqliteDir }
-        Get-ChildItem -Path $depsRoot -Directory -Filter 'sqlite-amalgamation-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-        Expand-Archive -Path $SQLiteArchiveFileName -DestinationPath $depsRoot -Force
-        Remove-Item -Force $SQLiteArchiveFileName -ErrorAction SilentlyContinue
-        Move-Item -Path (Join-Path $depsRoot 'sqlite-amalgamation-*') -Destination $sqliteDir
-        Set-Location $sqliteDir
-        cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 '-DSQLITE_API=__declspec(dllexport)' "-I$icuDir\include" -link -dll -out:sqlite3.dll "/LIBPATH:$icuDir\lib" icuuc.lib icuin.lib
+      directory: ${DepsRoot}
+  - id: win-clean-sqlite
+    type: delete-directory
+    name: Remove previous SQLite build directory
+    properties:
+      directory: ${DepsRoot}/SQLite
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-clean-sqlite-extract
+    type: delete-directory
+    name: Remove previous SQLite extraction staging directory
+    properties:
+      directory: ${DepsRoot}/_sqlite_extract
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-download-sqlite
+    type: run-command
+    name: Download latest SQLite amalgamation archive
+    properties:
+      working-directory: ${FlowbookDir}/tools/windows
+      command: python download_latest_sqlite.py
+  - id: win-capture-sqlite-archive
+    type: set-variable
+    name: Store SQLite archive filename
+    properties:
+      source: TaskOutput
+      source-task: win-download-sqlite
+      trim: true
+      variable-name: SqliteArchive
+  - id: win-extract-sqlite
+    type: extract-archive
+    name: Extract SQLite amalgamation archive
+    properties:
+      archive-path: ${FlowbookDir}/tools/windows/${SqliteArchive}
+      destination: ${DepsRoot}/_sqlite_extract
+      format: Zip
+      overwrite: true
+  - id: win-stage-sqlite-sources
+    type: copy-files
+    name: Copy SQLite amalgamation files into SQLite directory
+    properties:
+      mode: Copy
+      from-path: ${DepsRoot}/_sqlite_extract/sqlite-amalgamation-*/*
+      to-path: ${DepsRoot}/SQLite
+      overwrite: true
+      preserve-structure: false
+  - id: win-cleanup-sqlite-extract
+    type: delete-directory
+    name: Remove SQLite extraction staging directory
+    properties:
+      directory: ${DepsRoot}/_sqlite_extract
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-cleanup-sqlite-archive
+    type: delete-files
+    name: Remove downloaded SQLite archive
+    properties:
+      pattern: ${FlowbookDir}/tools/windows/${SqliteArchive}
+      fail-if-no-match: false
+  - id: win-compile-sqlite
+    type: run-command
+    name: Compile sqlite3.dll with ICU support
+    properties:
+      working-directory: ${DepsRoot}/SQLite
+      command: ${CmdPrefix}cl sqlite3.c /O2 -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_STAT4 -DSQLITE_SOUNDEX -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_ICU -DSQLITE_MAX_ATTACHED=125 -DSQLITE_API=__declspec(dllexport) "-I${DepsRoot}\ICU\include" -link -dll -out:sqlite3.dll "/LIBPATH:${DepsRoot}\ICU\lib" icuuc.lib icuin.lib
   - id: spacer-before-win-formats
     type: comment
     properties:
@@ -486,29 +811,21 @@ flows:
     name: Build formats SQLite extension
     properties:
       comment: Build formats SQLite extension
-  - id: win-build-formats
-    type: run-powershell
+  - id: win-copy-formats
+    type: copy-files
+    name: Copy formats extension sources into SQLite directory
     properties:
-      run-inline-powershell-script: true
-      environment:
-        DEPS_ROOT: ${DepsRoot}
-        VS_DEV_CMD: ${VsDevCmd}
-        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
-          foreach ($line in $vsEnv) {
-            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
-          }
-        }
-        $repoRoot = (Get-Location).Path
-        $sqliteDir = Join-Path $env:DEPS_ROOT 'SQLite'
-        Copy-Item "$repoRoot\src\extensions\extension-formats.c" $sqliteDir
-        Copy-Item "$repoRoot\src\extensions\extension-formats.def" $sqliteDir
-        Set-Location $sqliteDir
-        cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
+      mode: Copy
+      from-path: ${FlowbookDir}/src/extensions/extension-formats.*
+      to-path: ${DepsRoot}/SQLite
+      overwrite: true
+      preserve-structure: false
+  - id: win-compile-formats
+    type: run-command
+    name: Compile formats.dll
+    properties:
+      working-directory: ${DepsRoot}/SQLite
+      command: ${CmdPrefix}cl /MD /O2 extension-formats.c -link -dll -def:extension-formats.def -out:formats.dll
   - id: spacer-before-win-sqlcipher
     type: comment
     properties:
@@ -518,40 +835,64 @@ flows:
     name: Clone and build sqlcipher.dll with OpenSSL and ICU
     properties:
       comment: Clone and build sqlcipher.dll with OpenSSL and ICU
-  - id: win-build-sqlcipher
-    type: run-powershell
+  - id: win-clean-sqlcipher
+    type: delete-directory
+    name: Remove previous SQLCipher build directory
     properties:
-      run-inline-powershell-script: true
-      environment:
-        DEPS_ROOT: ${DepsRoot}
-        VS_DEV_CMD: ${VsDevCmd}
-        VS_DEV_CMD_ARGS: ${VsDevCmdArgs}
-        OPENSSL_LIB_DIR: ${OpenSslLibDir}
-        OPENSSL_ARCH_INCLUDE_DIR: ${OpenSslArchIncludeDir}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        if ($env:VS_DEV_CMD -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-          $vsEnv = cmd /c "`"$env:VS_DEV_CMD`" -arch=amd64 -host_arch=amd64 $env:VS_DEV_CMD_ARGS -no_logo && set"
-          foreach ($line in $vsEnv) {
-            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
-          }
-        }
-        $msvcBin = Split-Path (Get-Command cl.exe).Source
-        $env:PATH = "$msvcBin;$env:PATH"
-        $depsRoot = $env:DEPS_ROOT
-        $sqlcipherDir = Join-Path $depsRoot 'SQLCipher'
-        $icuDir = Join-Path $depsRoot 'ICU'
-        $opensslLibDir = $env:OPENSSL_LIB_DIR
-        $opensslArchIncludeDir = $env:OPENSSL_ARCH_INCLUDE_DIR
-        if (Test-Path $sqlcipherDir) { Remove-Item -Recurse -Force $sqlcipherDir }
-        git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher $sqlcipherDir
-        Set-Location $sqlcipherDir
-        git checkout (git describe --tags --abbrev=0)
-        nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 "ICUDIR=$icuDir" SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=$opensslLibDir\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I$opensslArchIncludeDir"
-        New-Item -ItemType Directory -Force sqlcipher | Out-Null
-        Copy-Item sqlite3.h sqlcipher\
-        Move-Item VERSION VERSION.txt
+      directory: ${DepsRoot}/SQLCipher
+      delete-tree: true
+      fail-if-directory-doesnt-exist: false
+      allow-delete-unversioned-files-in-repo: true
+  - id: win-clone-sqlcipher
+    type: run-command
+    name: Clone SQLCipher repository
+    properties:
+      command: git clone --filter=blob:none https://www.github.com/sqlcipher/sqlcipher "${DepsRoot}\SQLCipher"
+  - id: win-get-sqlcipher-tag
+    type: run-command
+    name: Resolve latest SQLCipher release tag
+    properties:
+      working-directory: ${DepsRoot}/SQLCipher
+      command: git describe --tags --abbrev=0
+  - id: win-capture-sqlcipher-tag
+    type: set-variable
+    name: Store SQLCipher release tag
+    properties:
+      source: TaskOutput
+      source-task: win-get-sqlcipher-tag
+      trim: true
+      variable-name: SqlCipherTag
+  - id: win-checkout-sqlcipher
+    type: run-command
+    name: Checkout SQLCipher release tag
+    properties:
+      working-directory: ${DepsRoot}/SQLCipher
+      command: git checkout "${SqlCipherTag}"
+  - id: win-compile-sqlcipher
+    type: run-command
+    name: Build sqlcipher.dll via nmake
+    properties:
+      working-directory: ${DepsRoot}/SQLCipher
+      command: ${CmdPrefix}nmake /f Makefile.msc sqlcipher.dll USE_AMALGAMATION=1 NO_TCL=1 USE_ICU=1 "ICUDIR=${DepsRoot}\ICU" SQLITE3DLL=sqlcipher.dll SQLITE3LIB=sqlcipher.lib SQLITE3EXE=sqlcipher.exe "LTLINKOPTS=${OpenSslLibDir}\libcrypto.lib" "OPT_FEATURE_FLAGS=-DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLITE_HAS_CODEC=1 -DSQLITE_ENABLE_DBSTAT_VTAB=1 -DSQLITE_ENABLE_FTS3=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_FTS3_PARENTHESIS=1 -DSQLITE_ENABLE_STAT4=1 -DSQLITE_SOUNDEX=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_GEOPOLY=1 -DSQLITE_ENABLE_RTREE=1 -DSQLCIPHER_CRYPTO_OPENSSL=1 -DSQLITE_MAX_ATTACHED=125 -I${OpenSslArchIncludeDir}"
+  - id: win-create-sqlcipher-header-dir
+    type: create-directory
+    name: Create sqlcipher include directory
+    properties:
+      directory: ${DepsRoot}/SQLCipher/sqlcipher
+  - id: win-copy-sqlcipher-header
+    type: copy-files
+    name: Copy sqlite3.h into sqlcipher include directory
+    properties:
+      mode: Copy
+      from-path: ${DepsRoot}/SQLCipher/sqlite3.h
+      to-path: ${DepsRoot}/SQLCipher/sqlcipher
+      overwrite: true
+  - id: win-rename-sqlcipher-version
+    type: run-command
+    name: Rename VERSION to VERSION.txt to avoid MSVC C2059
+    properties:
+      working-directory: ${DepsRoot}/SQLCipher
+      command: cmd /c move /y VERSION VERSION.txt
 - id: windows-sqlite
   name: Windows SQLite build and test
   description: Configure, compile, and test the Windows SQLite variant.
@@ -861,33 +1202,27 @@ flows:
     name: Verify local Windows dependencies are installed
     properties:
       comment: Verify local Windows dependencies are installed
-  - id: verify-local-deps
-    type: run-powershell
+  - id: verify-local-icu
+    type: check-file-directory
+    name: Verify local ICU library exists
     properties:
-      run-inline-powershell-script: true
-      environment:
-        QT_VERSION: ${QtVersion}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
-        $qtVer = $env:QT_VERSION
-        $checks = @(
-          @{ Name = 'ICU'; Path = (Join-Path $depsRoot 'ICU\lib\icuuc.lib') },
-          @{ Name = 'OpenSSL'; Path = (Join-Path $depsRoot 'OpenSSL\lib\libcrypto.lib') },
-          @{ Name = "Qt $qtVer"; Path = (Join-Path $depsRoot "Qt\$qtVer\msvc2019_64\bin\qmake.exe") }
-        )
-        $missing = @()
-        foreach ($c in $checks) {
-          if (Test-Path $c.Path) {
-            Write-Host "[OK]      $($c.Name) -> $($c.Path)"
-          } else {
-            Write-Host "[MISSING] $($c.Name) (expected $($c.Path))"
-            $missing += $c.Name
-          }
-        }
-        if ($missing.Count -gt 0) {
-          throw "Missing local Windows dependencies: $($missing -join ', '). Run 'Install local Windows dependencies' first."
-        }
+      path: ${FlowbookDir}/.shunter/deps/ICU/lib/icuuc.lib
+      kind: File
+      expectation: Exists
+  - id: verify-local-openssl
+    type: check-file-directory
+    name: Verify local OpenSSL library exists
+    properties:
+      path: ${FlowbookDir}/.shunter/deps/OpenSSL/lib/libcrypto.lib
+      kind: File
+      expectation: Exists
+  - id: verify-local-qt
+    type: check-file-directory
+    name: Verify local Qt ${QtVersion} installation exists
+    properties:
+      path: ${FlowbookDir}/.shunter/deps/Qt/${QtVersion}/msvc2019_64/bin/qmake.exe
+      kind: File
+      expectation: Exists
   - id: spacer-before-detect-vs
     type: comment
     properties:
@@ -1041,40 +1376,98 @@ flows:
     name: Download and verify ICU ${IcuVersion}
     properties:
       comment: Download and verify ICU ${IcuVersion}
-  - id: install-icu
-    type: run-powershell
+  - id: if-icu-missing
+    type: if
     properties:
-      run-inline-powershell-script: true
-      environment:
-        ICU_VERSION: ${IcuVersion}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $depsRoot = Join-Path (Get-Location).Path '.shunter\deps'
-        $icuDir = Join-Path $depsRoot 'ICU'
-        if (Test-Path (Join-Path $icuDir 'lib\icuuc.lib')) {
-          Write-Host "ICU is already installed at $icuDir"
-          exit 0
-        }
-        $dlDir = Join-Path $depsRoot '_downloads'
-        New-Item -ItemType Directory -Force $dlDir | Out-Null
-        $ver = $env:ICU_VERSION
-        $zipName = "icu4c-$ver-Win64-MSVC2022.zip"
-        $baseUrl = "https://github.com/unicode-org/icu/releases/download/release-$ver"
-        $zipPath = Join-Path $dlDir $zipName
-        $shaPath = Join-Path $dlDir 'SHASUM512.txt'
-        Write-Host "Downloading $zipName..."
-        Invoke-WebRequest -Uri "$baseUrl/$zipName" -OutFile $zipPath
-        Invoke-WebRequest -Uri "$baseUrl/SHASUM512.txt" -OutFile $shaPath
-        $expected = ((Select-String -Path $shaPath -Pattern "\*$([regex]::Escape($zipName))$").Line -split '\s+')[0]
-        $actual = (Get-FileHash -Algorithm SHA512 $zipPath).Hash
-        if (-not $expected -or $actual -ne $expected) {
-          throw "ICU archive SHA-512 mismatch (expected $expected, got $actual)."
-        }
-        if (Test-Path $icuDir) { Remove-Item -Recurse -Force $icuDir }
-        Expand-Archive -Path $zipPath -DestinationPath $icuDir -Force
-        Get-ChildItem $icuDir -Directory -Filter 'bin*' | Where-Object Name -ne 'bin' | Rename-Item -NewName bin
-        Get-ChildItem $icuDir -Directory -Filter 'lib*' | Where-Object Name -ne 'lib' | Rename-Item -NewName lib
-        Write-Host "Installed ICU $ver to $icuDir"
+      mode: Compare
+      left: ${FlowbookDir}/.shunter/deps/ICU/lib/icuuc.lib
+      operator: NotExists
+    children:
+    - id: create-icu-downloads-dir
+      type: create-directory
+      name: Create local downloads directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/_downloads
+    - id: download-icu-archive
+      type: download-file
+      name: Download ICU ${IcuVersion} Win64 archive
+      properties:
+        url: https://github.com/unicode-org/icu/releases/download/release-${IcuVersion}/icu4c-${IcuVersion}-Win64-MSVC2022.zip
+        destination: ${FlowbookDir}/.shunter/deps/_downloads/icu4c-${IcuVersion}-Win64-MSVC2022.zip
+        overwrite: true
+    - id: download-icu-sha512
+      type: download-file
+      name: Download ICU ${IcuVersion} SHASUM512.txt
+      properties:
+        url: https://github.com/unicode-org/icu/releases/download/release-${IcuVersion}/SHASUM512.txt
+        destination: ${FlowbookDir}/.shunter/deps/_downloads/SHASUM512.txt
+        overwrite: true
+    - id: verify-icu-sha512
+      type: run-powershell
+      name: Verify ICU archive SHA-512 checksum
+      properties:
+        run-inline-powershell-script: true
+        environment:
+          ICU_VERSION: ${IcuVersion}
+        inline-powershell-script: |
+          $ErrorActionPreference = 'Stop'
+          $dlDir = Join-Path (Get-Location).Path '.shunter\deps\_downloads'
+          $zipName = "icu4c-$env:ICU_VERSION-Win64-MSVC2022.zip"
+          $expected = ((Select-String -Path (Join-Path $dlDir 'SHASUM512.txt') -Pattern "\*$([regex]::Escape($zipName))$").Line -split '\s+')[0]
+          $actual = (Get-FileHash -Algorithm SHA512 (Join-Path $dlDir $zipName)).Hash
+          if (-not $expected -or $actual -ne $expected) { throw "ICU archive SHA-512 mismatch (expected $expected, got $actual)." }
+    - id: clean-local-icu
+      type: delete-directory
+      name: Remove previous local ICU directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/ICU
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
+    - id: extract-local-icu
+      type: extract-archive
+      name: Extract ICU archive into .shunter/deps/ICU
+      properties:
+        archive-path: ${FlowbookDir}/.shunter/deps/_downloads/icu4c-${IcuVersion}-Win64-MSVC2022.zip
+        destination: ${FlowbookDir}/.shunter/deps/ICU
+        format: Zip
+        overwrite: true
+    - id: normalize-local-icu-dirs
+      type: run-powershell
+      name: Normalize ICU bin64/lib64 directory names to bin/lib
+      properties:
+        run-inline-powershell-script: true
+        inline-powershell-script: |
+          $ErrorActionPreference = 'Stop'
+          $icuDir = Join-Path (Get-Location).Path '.shunter\deps\ICU'
+          Get-ChildItem $icuDir -Directory -Filter 'bin*' | Where-Object Name -ne 'bin' | Rename-Item -NewName bin
+          Get-ChildItem $icuDir -Directory -Filter 'lib*' | Where-Object Name -ne 'lib' | Rename-Item -NewName lib
+  - id: spacer-before-aqt-venv
+    type: comment
+    properties:
+      comment: ''
+  - id: label-aqt-venv
+    type: comment
+    name: Ensure local Python venv with aqtinstall exists
+    properties:
+      comment: Ensure local Python venv with aqtinstall exists
+  - id: if-aqt-missing
+    type: if
+    properties:
+      mode: Compare
+      left: ${FlowbookDir}/.shunter/venv/Scripts/aqt.exe
+      operator: NotExists
+    children:
+    - id: create-aqt-venv
+      type: run-command
+      name: Create local Python virtual environment
+      properties:
+        command: python -m venv "${FlowbookDir}/.shunter/venv"
+    - id: install-aqtinstall
+      type: run-command
+      name: Install aqtinstall into local venv
+      properties:
+        command: '"${FlowbookDir}/.shunter/venv/Scripts/python.exe" -m pip install --upgrade pip aqtinstall'
   - id: spacer-before-install-openssl
     type: comment
     properties:
@@ -1084,43 +1477,63 @@ flows:
     name: Install OpenSSL 3.x (Win64) via aqtinstall
     properties:
       comment: Install OpenSSL 3.x (Win64) via aqtinstall
-  - id: install-openssl
-    type: run-powershell
+  - id: if-openssl-missing
+    type: if
     properties:
-      run-inline-powershell-script: true
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        $repoRoot = (Get-Location).Path
-        $depsRoot = Join-Path $repoRoot '.shunter\deps'
-        $opensslDir = Join-Path $depsRoot 'OpenSSL'
-        if (Test-Path (Join-Path $opensslDir 'lib\libcrypto.lib')) {
-          Write-Host "OpenSSL is already installed at $opensslDir"
-          exit 0
-        }
-        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-          throw "python was not found on PATH. Install Python 3 before running this flow."
-        }
-        $venvDir = Join-Path $repoRoot '.shunter\venv'
-        $aqtExe = Join-Path $venvDir 'Scripts\aqt.exe'
-        if (-not (Test-Path $aqtExe)) {
-          Write-Host "Creating local Python venv for aqtinstall at $venvDir..."
-          python -m venv $venvDir
-          & (Join-Path $venvDir 'Scripts\python.exe') -m pip install --upgrade pip aqtinstall
-        }
-        $stageDir = Join-Path $depsRoot '_openssl_stage'
-        if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
-        New-Item -ItemType Directory -Force $stageDir | Out-Null
-        Write-Host "Installing OpenSSL 3.x (Win_x64) into $opensslDir..."
-        & $aqtExe install-tool windows desktop tools_opensslv3_x64 qt.tools.opensslv3.win_x64 -O $stageDir
-        $win64Dir = Join-Path $stageDir 'Tools\OpenSSLv3\Win_x64'
-        if (-not (Test-Path (Join-Path $win64Dir 'lib\libcrypto.lib'))) {
-          throw "Expected OpenSSL layout not found under $win64Dir"
-        }
-        if (Test-Path $opensslDir) { Remove-Item -Recurse -Force $opensslDir }
-        Move-Item -Path $win64Dir -Destination $opensslDir
-        Remove-Item -Recurse -Force $stageDir -ErrorAction SilentlyContinue
-        Write-Host "Installed OpenSSL 3.x to $opensslDir"
+      mode: Compare
+      left: ${FlowbookDir}/.shunter/deps/OpenSSL/lib/libcrypto.lib
+      operator: NotExists
+    children:
+    - id: clean-openssl-stage
+      type: delete-directory
+      name: Remove previous OpenSSL staging directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
+    - id: create-openssl-stage
+      type: create-directory
+      name: Create OpenSSL staging directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
+    - id: download-openssl-via-aqt
+      type: run-command
+      name: Install OpenSSL 3.x Win64 via aqtinstall
+      properties:
+        command: '"${FlowbookDir}/.shunter/venv/Scripts/aqt.exe" install-tool windows desktop tools_opensslv3_x64 qt.tools.opensslv3.win_x64 -O "${FlowbookDir}/.shunter/deps/_openssl_stage"'
+    - id: verify-openssl-stage
+      type: check-file-directory
+      name: Verify staged OpenSSL libcrypto.lib exists
+      properties:
+        path: ${FlowbookDir}/.shunter/deps/_openssl_stage/Tools/OpenSSLv3/Win_x64/lib/libcrypto.lib
+        kind: File
+        expectation: Exists
+    - id: clean-local-openssl
+      type: delete-directory
+      name: Remove previous local OpenSSL directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/OpenSSL
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
+    - id: move-local-openssl
+      type: copy-files
+      name: Move staged OpenSSL into .shunter/deps/OpenSSL
+      properties:
+        mode: Move
+        from-path: ${FlowbookDir}/.shunter/deps/_openssl_stage/Tools/OpenSSLv3/Win_x64
+        to-path: ${FlowbookDir}/.shunter/deps/OpenSSL
+        overwrite: true
+        preserve-structure: true
+    - id: cleanup-openssl-stage
+      type: delete-directory
+      name: Clean up OpenSSL staging directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/_openssl_stage
+        delete-tree: true
+        fail-if-directory-doesnt-exist: false
+        allow-delete-unversioned-files-in-repo: true
   - id: spacer-before-install-qt
     type: comment
     properties:
@@ -1130,38 +1543,23 @@ flows:
     name: Install Qt ${QtVersion} (win64_msvc2019_64) via aqtinstall
     properties:
       comment: Install Qt ${QtVersion} (win64_msvc2019_64) via aqtinstall
-  - id: install-qt
-    type: run-powershell
+  - id: if-qt-missing
+    type: if
     properties:
-      run-inline-powershell-script: true
-      environment:
-        QT_VERSION: ${QtVersion}
-      inline-powershell-script: |
-        $ErrorActionPreference = 'Stop'
-        $PSNativeCommandUseErrorActionPreference = $true
-        $repoRoot = (Get-Location).Path
-        $qtVer = $env:QT_VERSION
-        $depsRoot = Join-Path $repoRoot '.shunter\deps'
-        $qtRoot = Join-Path $depsRoot 'Qt'
-        $qmake = Join-Path $qtRoot "$qtVer\msvc2019_64\bin\qmake.exe"
-        if (Test-Path $qmake) {
-          Write-Host "Qt $qtVer is already installed at $qtRoot"
-          exit 0
-        }
-        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-          throw "python was not found on PATH. Install Python 3 before running this flow."
-        }
-        $venvDir = Join-Path $repoRoot '.shunter\venv'
-        $aqtExe = Join-Path $venvDir 'Scripts\aqt.exe'
-        if (-not (Test-Path $aqtExe)) {
-          Write-Host "Creating local Python venv for aqtinstall at $venvDir..."
-          python -m venv $venvDir
-          & (Join-Path $venvDir 'Scripts\python.exe') -m pip install --upgrade pip aqtinstall
-        }
-        New-Item -ItemType Directory -Force $qtRoot | Out-Null
-        Write-Host "Installing Qt $qtVer (win64_msvc2019_64) into $qtRoot..."
-        & $aqtExe install-qt windows desktop $qtVer win64_msvc2019_64 -O $qtRoot
-        Write-Host "Installed Qt $qtVer to $qtRoot"
+      mode: Compare
+      left: ${FlowbookDir}/.shunter/deps/Qt/${QtVersion}/msvc2019_64/bin/qmake.exe
+      operator: NotExists
+    children:
+    - id: create-local-qt-dir
+      type: create-directory
+      name: Create local Qt root directory
+      properties:
+        directory: ${FlowbookDir}/.shunter/deps/Qt
+    - id: download-qt-via-aqt
+      type: run-command
+      name: Install Qt ${QtVersion} win64_msvc2019_64 via aqtinstall
+      properties:
+        command: '"${FlowbookDir}/.shunter/venv/Scripts/aqt.exe" install-qt windows desktop ${QtVersion} win64_msvc2019_64 -O "${FlowbookDir}/.shunter/deps/Qt"'
 - id: check-dev-env
   name: Check local dev environment
   section: Local Development
